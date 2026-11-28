@@ -3960,12 +3960,17 @@ func _input(event: InputEvent) -> void:
 	# 送受信トレースが有効なら、届いたキーも記録する (第85段、
 	# 診断用)。IME の変換中に横取りしない判定より前に残す
 	# (変換に紛れて届くキーも見えるように)。
-	var ime_text := DisplayServer.ime_get_text()
+	# IME 判定はタブ側の ime_composing() に揃える (第145段)。
+	# DisplayServer を直接読むとテストで状態を固定できない。
+	var composing := tab.ime_composing()
 	if tab.session != null and tab.session.wire_trace:
-		tab.session.trace_text("KEY kc=%d phys=%d uni=%d code=%s shift=%s ctrl=%s alt=%s ime=%s" % [key_event.keycode, key_event.physical_keycode, key_event.unicode, code, str(key_event.shift_pressed), str(key_event.ctrl_pressed), str(key_event.alt_pressed), str(not ime_text.is_empty())])
+		tab.session.trace_text("KEY kc=%d phys=%d uni=%d code=%s shift=%s ctrl=%s alt=%s ime=%s" % [key_event.keycode, key_event.physical_keycode, key_event.unicode, code, str(key_event.shift_pressed), str(key_event.ctrl_pressed), str(key_event.alt_pressed), str(composing)])
 	# IME の変換中は、キーをすべて入力欄 (IME) に任せる。変換確定の
 	# Enter などをショートカットや送信と取り違えないため (第79段)。
-	if not ime_text.is_empty():
+	# ただし Tab・Esc・矢印は通す (第145段)。変換文字列が残った
+	# ままになると、ここで全キーを落とす限り矢印も Tab も死に、
+	# フォーカスが入力欄に残ったまま抜け出せなくなる (実機報告)。
+	if composing and not tab.ime_nav_passthrough(key_event):
 		return
 	if not _keytest.is_empty():
 		print("key: keycode=", key_event.keycode, " physical=", key_event.physical_keycode, " code=[", code, "] focus=", tab.debug_input_focus())

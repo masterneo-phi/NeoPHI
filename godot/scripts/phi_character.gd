@@ -6380,6 +6380,41 @@ func ime_composing() -> bool:
 	return not DisplayServer.ime_get_text().is_empty()
 
 
+func ime_nav_passthrough(key_event: InputEventKey) -> bool:
+	## IME 変換中でも横取りしてよいキーか (第145段)。送信時の
+	## 入力欄書き換えと OS の確定処理の競合で変換文字列が
+	## 残ったままになると、ゲートが全キーを落とす限り矢印も
+	## Tab も死に、入力欄から抜け出せなくなる (実機報告)。
+	## 残存状態でもフォーカス移動と地図操作が生きるよう、
+	## テキスト入力と無関係なキーだけを通す。
+	## - Tab / Esc は修飾キーによらず通す。Tab がフォーカス
+	##   切替 (Ctrl+Tab のタブ切替はメイン側) の唯一の脱出路で、
+	##   落ちると TextEdit がタブ文字として食ってしまう。
+	## - 矢印とテンキーの方向キーは、Ctrl/Alt/Meta との
+	##   組み合わせでなく、確定文字 (unicode) を持たない時
+	##   だけ通す (第88段の保護)。入力欄にフォーカスがある
+	##   間は handle_key の (7) で TextEdit に譲るので、
+	##   編集中のキャレット移動は従来どおり。
+	## - Enter は変換確定と紛らわしいので通さない (第79段の
+	##   保護を維持)。文字キー・F キー (IME の変換操作に使う)
+	##   も通さない。
+	var kc := key_event.keycode
+	var pc := key_event.physical_keycode
+	if kc == KEY_TAB or pc == KEY_TAB or kc == KEY_ESCAPE or pc == KEY_ESCAPE:
+		return true
+	if key_event.unicode != 0:
+		return false
+	if key_event.ctrl_pressed or key_event.alt_pressed or key_event.meta_pressed:
+		return false
+	match kc:
+		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9:
+			return true
+	match pc:
+		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9:
+			return true
+	return false
+
+
 func handle_key(key_event: InputEventKey) -> bool:
 	## キー処理。扱ったら true。Ctrl+Tab・Shift+F6・Alt+G は
 	## 全体にかかるのでメイン画面が先に取り、ここには来ない。
@@ -6392,7 +6427,10 @@ func handle_key(key_event: InputEventKey) -> bool:
 	## IME の変換中はキーを一切横取りしない (第79段)。Windows では
 	## 変換確定の Enter が通常キーとして届き、送信と取り違えて
 	## 変換前の文字列を送ったり変換を打ち切ったりしていた。
-	if ime_composing():
+	## ただし Tab・Esc・矢印だけは変換中でも通す (第145段、
+	## ime_nav_passthrough)。変換文字列の残存で操作全体が
+	## 凍るのを防ぐためで、Enter や文字キーは従来どおり守る。
+	if ime_composing() and not ime_nav_passthrough(key_event):
 		return false
 	var code := PhiKeys.code_name_for(key_event.keycode, key_event.physical_keycode, key_event.unicode)
 	var shift := key_event.shift_pressed
