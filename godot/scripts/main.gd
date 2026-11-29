@@ -64,6 +64,8 @@ var _loud_popup: PopupMenu = null
 var _loud_item := -1
 var _autosave_popup: PopupMenu = null
 var _autosave_item := -1
+var _log_html_popup: PopupMenu = null
+var _log_html_item := -1
 var _delete_filter_popup: PopupMenu = null
 var _delete_filter_item := -1
 var _bgm_popup: PopupMenu = null
@@ -438,6 +440,10 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_autosave_popup = popup
 				_autosave_item = popup.get_item_index(item_id)
+			elif action_name == "LogSaveHtml":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_log_html_popup = popup
+				_log_html_item = popup.get_item_index(item_id)
 			elif action_name == "LogDeleteFilter":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_delete_filter_popup = popup
@@ -787,6 +793,18 @@ func _apply_chrome_size() -> void:
 	var zoom := tab.debug_map_zoom()
 	var size := PhiFont.ui_size_for_zoom(zoom)
 	var chrome_size := _config.menu_font_size
+	# タブ行のボタンは、早期リターンより先に付ける。実行時に
+	# 作られたタブは、生成時 (旧タブがアクティブ) でも切替時
+	# でも、適用済みの値と一致すると下の早期リターンに巻き
+	# 込まれ、MenuFontSize が付かないままテーマ既定の大きさ
+	# で残っていた (2026-11-29 報告)。付けた大きさをボタン
+	# ごとに覚えておき、付いていない・古いものだけ付け直す。
+	for entry in _tab_buttons:
+		if int(entry.get("chrome_size", -1)) == chrome_size:
+			continue
+		entry["chrome_size"] = chrome_size
+		(entry["button"] as Button).add_theme_font_size_override("font_size", chrome_size)
+		(entry["close"] as Button).add_theme_font_size_override("font_size", chrome_size)
 	if size == _applied_font_size and chrome_size == _applied_chrome_size:
 		return
 	_applied_font_size = size
@@ -821,9 +839,6 @@ func _apply_chrome_size() -> void:
 			var sized_icon: Variant = _assets.button_icon_sized(str(meta), menu_icon_px)
 			if sized_icon != null:
 				popup.set_item_icon(i, sized_icon)
-	for entry in _tab_buttons:
-		(entry["button"] as Button).add_theme_font_size_override("font_size", chrome_size)
-		(entry["close"] as Button).add_theme_font_size_override("font_size", chrome_size)
 	if _plus_button != null:
 		_plus_button.add_theme_font_size_override("font_size", chrome_size)
 	if _priv_window != null:
@@ -1281,6 +1296,8 @@ func _update_action_states() -> void:
 		_log_image_popup.set_item_checked(_log_image_item, _config.log_image_disp)
 	if _autosave_popup != null and _autosave_item >= 0:
 		_autosave_popup.set_item_checked(_autosave_item, _config.log_auto_save)
+	if _log_html_popup != null and _log_html_item >= 0:
+		_log_html_popup.set_item_checked(_log_html_item, _config.log_save_html)
 	if _delete_filter_popup != null and _delete_filter_item >= 0:
 		_delete_filter_popup.set_item_checked(_delete_filter_item, _config.log_delete_filter)
 	if _bgm_popup != null and _bgm_item >= 0:
@@ -2257,6 +2274,13 @@ func _do_action(action_name: String) -> void:
 			_show_log_dir_dialog()
 		"autosave-toggle":
 			_config.log_auto_save = not _config.log_auto_save
+			_update_action_states()
+			_save_config()
+		"log-html-toggle":
+			# ログの保存形式 (HTML/テキスト)。保存先の設定と
+			# 並べて表示メニューに置く。効くのは保存時の形式
+			# だけで、自動保存・保存済みバッファの扱いは不変。
+			_config.log_save_html = not _config.log_save_html
 			_update_action_states()
 			_save_config()
 		"delete-filter-toggle":

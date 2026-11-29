@@ -236,8 +236,10 @@ func _run() -> void:
 	check_eq(MapView.char_pass(ch_big, flat, 7, 0.0),
 		MapView.char_draw_row(ch_big, 7), "高さ0の2x2敵も従来と一致")
 	var hollow := _cells_with(7, {Vector2i(3, 3): -1})
-	check_eq(MapView.char_pass(ch_flat, hollow, 7, 8.0), 4,
-		"窪地のキャラは足元の行 (y+1) で描く")
+	check_eq(MapView.char_pass(ch_flat, hollow, 7, 8.0), 3,
+		"窪地に静止したキャラは自セルの行 (南の壁より奥に描く)")
+	check_eq(MapView.char_pass(ch_flat, hollow, 7, 4.0), 4,
+		"窪地への補間中 (dy が静止ずれと不一致) は足元基準のまま")
 	var hill := _cells_with(7, {Vector2i(3, 3): 2})
 	check_eq(MapView.char_pass(ch_flat, hill, 7, -16.0), 3,
 		"丘のキャラは自セル行で描く")
@@ -247,7 +249,7 @@ func _run() -> void:
 	var ch_edge := {"x": 3, "y": 6, "gigant": "#"}
 	var hollow_edge := _cells_with(7, {Vector2i(3, 6): -1})
 	check_eq(MapView.char_pass(ch_edge, hollow_edge, 7, 8.0), 6,
-		"最終行の窪地では行をクランプ")
+		"最終行の窪地でも自セルの行")
 	check_eq(MapView.char_pass(ch_flat, flat, 7, 8.0), 4,
 		"補間中 (dy>0) は足元基準になる")
 	check_eq(MapView.char_pass(ch_flat, flat, 7, -8.0), 3,
@@ -311,9 +313,22 @@ func _run() -> void:
 	mv.zoom_fixed = 1
 	mv.zoom = 1
 	mv.size = Vector2(224, 240)
-	# 合成シート: チップ1 (':') を一様な草色にする。
+	# 合成シート: チップ1 (':') を一様な草色にする。実チップの
+	# 規格 (床は上16px透明) に合わせ、各チップの上16pxは透明に
+	# しておく。チップ10 ('=') はオブジェ型として全面を別色で
+	# 塗る (帯の上書きガードの検証用)。
 	var sheet_img := Image.create(512, 96, false, Image.FORMAT_RGBA8)
 	sheet_img.fill(Color(100.0 / 255.0, 150.0 / 255.0, 60.0 / 255.0, 1.0))
+	for band_y in [0, 48]:
+		for yy in range(16):
+			for xx in range(512):
+				sheet_img.set_pixel(xx, band_y + yy, Color(0, 0, 0, 0))
+	var obj_rect := MapView.chip_src_rect(10)
+	for yy in range(48):
+		for xx in range(32):
+			sheet_img.set_pixel(int(obj_rect.position.x) + xx,
+				int(obj_rect.position.y) + yy,
+				Color(200.0 / 255.0, 210.0 / 255.0, 220.0 / 255.0, 1.0))
 	var sheet_tex := ImageTexture.create_from_image(sheet_img)
 	var flat_ev := {"size": 7, "cells": flat, "chars": []}
 	mv.set_map(flat_ev, assets, "")
@@ -352,6 +367,32 @@ func _run() -> void:
 	var ftex2: Variant = mv.relief_cell_texture(hill_cells, 7, 3, 3)
 	check(ftex2 == ftex, "同じセルはキャッシュを返す")
 	check_eq(mv.debug_relief_cache_size(), cache_size, "キャッシュは増えない")
+	# 帯の上書きガード: 南セルがオブジェ型 ('='、上16pxまで絵が
+	# ある) の時は、その頭を段面の帯で潰さない (帯は段面より
+	# 奥、オブジェは手前という前後関係)。
+	var obj_cells := _cells_with(7, {})
+	for x in range(7):
+		obj_cells[2 * 7 + x]["height"] = 1
+	obj_cells[3 * 7 + 3]["chip"] = 0x3D # (3,3) をオブジェ型に
+	var otex: Variant = mv.relief_cell_texture(obj_cells, 7, 3, 3)
+	check(otex != null, "オブジェ型の段面セルもテクスチャが作れる")
+	var oimg: Image = (otex as Texture2D).get_image()
+	var obj_px := oimg.get_pixel(16, 6)
+	check_eq(int(round(obj_px.r * 255.0)), 200, "オブジェの頭は帯で上書きされない (r)")
+	check_eq(int(round(obj_px.g * 255.0)), 210, "オブジェの頭は帯で上書きされない (g)")
+	check_eq(int(round(obj_px.b * 255.0)), 220, "オブジェの頭は帯で上書きされない (b)")
+	check_near(oimg.get_pixel(16, 0).a, 1.0, 0.01, "オブジェの最上行も自絵のまま")
+	# 北がオブジェ型の時は帯自体を出さない (北の根元を帯が
+	# 画面上で切らないように)。
+	var nobj_cells := _cells_with(7, {})
+	for x in range(7):
+		nobj_cells[2 * 7 + x]["height"] = 1
+	nobj_cells[2 * 7 + 3]["chip"] = 0x3D # 北セル (3,2) をオブジェ型に
+	var ntex: Variant = mv.relief_cell_texture(nobj_cells, 7, 3, 3)
+	check(ntex != null, "北オブジェ型でもテクスチャが作れる")
+	var nimg: Image = (ntex as Texture2D).get_image()
+	check_near(nimg.get_pixel(16, 0).a, 0.0, 0.01, "北がオブジェ型なら唇は出ない")
+	check_near(nimg.get_pixel(16, 6).a, 0.0, 0.01, "北がオブジェ型なら土の帯は出ない")
 	# 高さのある地図を描くと起伏テクスチャが使われる。
 	var hill_ev := {"size": 7, "cells": hill_cells, "chars": []}
 	mv.set_map(hill_ev, assets, "")

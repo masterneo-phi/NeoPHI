@@ -1413,6 +1413,21 @@ static func _px_mul(data: PackedByteArray, x: int, y: int, f: float) -> void:
 	data[i + 2] = clampi(int(round(float(data[i + 2]) * f)), 0, 255)
 
 
+static func _relief_north_is_solid(north: PackedByteArray) -> bool:
+	## 北隣のチップがオブジェ型 (ブロック・壁のように上16pxまで
+	## 絵が詰まっている) か。床チップは上16pxが透明な規格なので、
+	## 上部の不透明画素が9割以上ならオブジェ型とみなす。オブジェ
+	## 型の根元は段面の帯より手前に描かれるべきもので、帯を出すと
+	## 根元が切れて浮いて見えるため、帯自体を出さない判定に使う。
+	var opaque := 0
+	var total := CHIP_SIZE * (CHIP_HEIGHT - CHIP_SIZE)
+	for y in range(CHIP_HEIGHT - CHIP_SIZE):
+		for x in range(CHIP_SIZE):
+			if north[(y * CHIP_SIZE + x) * 4 + 3] > 0:
+				opaque += 1
+	return opaque * 10 >= total * 9
+
+
 static func relief_apply_overlays(data: PackedByteArray, base: PackedByteArray,
 		north: PackedByteArray, heights: Array, spans: Array) -> void:
 	## サンプルの cell_image と同じ順序で影・段面の帯を data に
@@ -1456,8 +1471,14 @@ static func relief_apply_overlays(data: PackedByteArray, base: PackedByteArray,
 		for i in range(light.size()):
 			for x in range(CHIP_SIZE):
 				_px_mul(data, x, 26 + i, light[i])
-	# 段面の帯 (北が高い時、このセルの上部に出る)
-	if face and not north.is_empty():
+	# 段面の帯 (北が高い時、このセルの上部に出る)。ただし北隣が
+	# 上16pxまで絵のあるオブジェ型チップ (ブロック・壁など) の
+	# 時は帯を出さない: 帯は北セルの根元を画面上で上書きして
+	# しまい、根元が土の帯で切れて浮いて見える (実地報告)。
+	# また帯の画素は、自チップの絵が無い (透明な) 所にだけ書く:
+	# 南セル自身がオブジェ型の時は、その頭が段面より手前に
+	# あるのが正しい前後関係で、帯で頭を潰してはいけない。
+	if face and not north.is_empty() and not _relief_north_is_solid(north):
 		var shadow_a := [52, 32, 16]
 		for x in range(CHIP_SIZE):
 			var span: Array = spans[x]
@@ -1468,6 +1489,8 @@ static func relief_apply_overlays(data: PackedByteArray, base: PackedByteArray,
 			for y in range(fb + 1):
 				var di := (y * CHIP_SIZE + x) * 4
 				var ni := ((32 + y) * CHIP_SIZE + x) * 4
+				if data[di + 3] != 0:
+					continue # 自チップの絵がある所は帯で上書きしない
 				if y < lip:
 					# 唇: 上段トーンの草
 					data[di] = north[ni]
@@ -1495,6 +1518,8 @@ static func relief_apply_overlays(data: PackedByteArray, base: PackedByteArray,
 				var y := fb + 1 + d
 				if y >= CHIP_HEIGHT:
 					continue
+				if data[(y * CHIP_SIZE + x) * 4 + 3] != 0:
+					continue # 自チップの絵がある所には影も落とさない
 				var a: int = int(shadow_a[d])
 				var inv := 255 - a
 				var di := (y * CHIP_SIZE + x) * 4
@@ -2025,7 +2050,15 @@ static func char_pass_wh(ch: Dictionary, cells: Array, w: int, h: int, dy_px: fl
 	var base := char_draw_row_wh(ch, h)
 	var cx := int(ch.get("x", 0))
 	var cy := int(ch.get("y", 0))
-	if height_at_wh(cells, w, h, cx, cy) == 0 and dy_px == 0.0:
+	var own_h := height_at_wh(cells, w, h, cx, cy)
+	if own_h == 0 and dy_px == 0.0:
+		return base
+	if own_h < 0 and dy_px == float(-RELIEF_STEP * own_h):
+		# 窪地に静止しているキャラは自セルの行で描く。足元基準で
+		# 南の行に回すと、高くて手前にある南の壁・オブジェより
+		# 前に描かれてしまい、窪地の前後関係が逆転する (実地
+		# 報告)。スクロール補間中 (dy が静止時のずれと一致しない
+		# 間) は従来どおり足元基準で、段差の出入りの破綻を防ぐ。
 		return base
 	var foot_row := cy + (1 if is_big(ch.get("gigant")) else 0)
 	var foot := foot_row * CHIP_SIZE + CHARA_FOOT + int(round(dy_px))
