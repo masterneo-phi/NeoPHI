@@ -238,22 +238,42 @@ func _run() -> void:
 	var hollow := _cells_with(7, {Vector2i(3, 3): -1})
 	check_eq(MapView.char_pass(ch_flat, hollow, 7, 8.0), 3,
 		"窪地に静止したキャラは自セルの行 (南の壁より奥に描く)")
-	check_eq(MapView.char_pass(ch_flat, hollow, 7, 4.0), 4,
-		"窪地への補間中 (dy が静止ずれと不一致) は足元基準のまま")
+	# 窪地が行き先なら南に段面の帯は出ない (これ以上低い段が
+	# 無い) ので、補間中も自セルの行のままにする。足元基準で
+	# 南の行へ回すと、降りの途中で手前 (南) のオブジェより
+	# 前に出てしまう (実地報告、v0.7.9 追跡)。
+	check_eq(MapView.char_pass(ch_flat, hollow, 7, 4.0), 3,
+		"窪地への補間中も自セル行 (降りで手前化しない)")
+	check_eq(MapView.char_pass(ch_flat, hollow, 7, 0.0), 3,
+		"窪地への補間中 (dy=0) も自セル行")
+	check_eq(MapView.char_pass(ch_flat, hollow, 7, -8.0), 3,
+		"窪地への補間開始 (dy=-8) も自セル行")
 	var hill := _cells_with(7, {Vector2i(3, 3): 2})
 	check_eq(MapView.char_pass(ch_flat, hill, 7, -16.0), 3,
 		"丘のキャラは自セル行で描く")
 	var hill3 := _cells_with(7, {Vector2i(3, 3): 3})
 	check_eq(MapView.char_pass(ch_flat, hill3, 7, -24.0), 3,
 		"+3段でも自セル行")
+	check_eq(MapView.char_pass(ch_flat, hill3, 7, -21.0), 3,
+		"+3段の静止ずれ (-21) でも自セル行")
 	var ch_edge := {"x": 3, "y": 6, "gigant": "#"}
 	var hollow_edge := _cells_with(7, {Vector2i(3, 6): -1})
 	check_eq(MapView.char_pass(ch_edge, hollow_edge, 7, 8.0), 6,
 		"最終行の窪地でも自セルの行")
-	check_eq(MapView.char_pass(ch_flat, flat, 7, 8.0), 4,
-		"補間中 (dy>0) は足元基準になる")
+	# 平地が行き先で南に段面の帯が無い時も、補間中は自セル行
+	# (南のオブジェが手前に来るのが正しい前後関係)。
+	check_eq(MapView.char_pass(ch_flat, flat, 7, 8.0), 3,
+		"平地への補間中 (dy>0) も自セル行 (南に帯が無い)")
 	check_eq(MapView.char_pass(ch_flat, flat, 7, -8.0), 3,
 		"補間中 (dy<0) は自セル行のまま")
+	# 南に段面の帯がある (南が窪地) 時だけは足元基準: 帯の
+	# 上端を足元が越えたら帯より手前で描く (縁に立つ足元を
+	# 帯で切らない)。越えていない間は自セル行。
+	var rim := _cells_with(7, {Vector2i(3, 4): -1})
+	check_eq(MapView.char_pass(ch_flat, rim, 7, 2.0), 4,
+		"南に帯がある時は足元が帯を越えたら南の行 (足元基準)")
+	check_eq(MapView.char_pass(ch_flat, rim, 7, -8.0), 3,
+		"南に帯があっても足元が届かない間は自セル行")
 
 	# -- (2f) 段差を渡る曲線 (ホップと落下) -----------------------------
 	# 登り 0→+1: 端点一致、中盤は線形より浮く (ホップ)。
@@ -264,9 +284,23 @@ func _run() -> void:
 	check_near(up_mid, -9.0, 0.001, "ホップ 登り p=0.5 は線形 -4 に浮き 5px")
 	check_near(MapView.relief_scroll_dy(0, 1, 0.25), -5.75, 0.001,
 		"ホップ 登り p=0.25 は放物線 (浮き 3.75px)")
-	# 登り 0→+3: 浮きは上限 10px で頭打ち。
-	check_near(MapView.relief_scroll_dy(0, 3, 0.5), -22.0, 0.001,
-		"ホップ 3段登り p=0.5 は線形 -12 に上限の浮き 10px")
+	# 登り 0→+3: 浮きは上限 10px で頭打ち。線形の端点は
+	# 接地の頭打ち (chara_relief_dy) で +3段が -21 になる。
+	check_near(MapView.relief_scroll_dy(0, 3, 0.5), -20.5, 0.001,
+		"ホップ 3段登り p=0.5 は線形 -10.5 (端点 -21) に上限の浮き 10px")
+	# 接地の頭打ち: 足元 (+37) が自セルの床帯の上端 (+16) より
+	# 上へ出ない。+2段までは -8/段のまま (サンプルと一致)。
+	check_eq(MapView.chara_relief_dy(3), -21, "+3段のずれは接地で頭打ち (-21)")
+	check_eq(MapView.chara_relief_dy(2), -16, "+2段のずれは -16 のまま")
+	check_eq(MapView.chara_relief_dy(1), -8, "+1段のずれは -8")
+	check_eq(MapView.chara_relief_dy(0), 0, "平地のずれは 0")
+	check_eq(MapView.chara_relief_dy(-1), 8, "窪地のずれは +8")
+	check_near(MapView.relief_scroll_dy(0, 3, 1.0), -21.0, 0.001,
+		"3段登りの到着点は頭打ち後の -21")
+	check_near(MapView.relief_scroll_dy(3, 0, 0.0), -21.0, 0.001,
+		"+3段からの降りの開始点も -21")
+	check_near(MapView.relief_scroll_dy(3, 3, 0.5), -21.0, 0.001,
+		"段差なし +3 は頭打ち後の -21 で不変")
 	# 降り +2→0: 端点一致、中盤は線形より遅れて落ちる。
 	check_near(MapView.relief_scroll_dy(2, 0, 0.0), -16.0, 0.001, "落下 p=0 は開始段")
 	check_near(MapView.relief_scroll_dy(2, 0, 1.0), 0.0, 0.001, "落下 p=1 は終了段")

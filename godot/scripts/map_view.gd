@@ -1926,8 +1926,18 @@ static func relief_offset_y(cells: Array, dim: int, col: int, row: int) -> int:
 	return relief_offset_y_wh(cells, dim, dim, col, row)
 
 
+static func chara_relief_dy(h: int) -> int:
+	## 段数 h のセルに立つキャラの y ずれ。-8px/段が原則だが、
+	## 足元 (スプライト下端 = セル上端 +37) が自セルの床帯の
+	## 上端 (+16) より上へ出ないよう頭打ちする。+3段では
+	## -24 のままだと足元が帯の上に 3px 浮いて見える (実地
+	## 報告)。承認済みサンプルの地形は最大 +2段 (ずれ -16、
+	## 足元 +21) で、この頭打ちは +3段にだけ効く。
+	return maxi(-RELIEF_STEP * h, -(CHARA_FOOT - (CHIP_HEIGHT - CHIP_SIZE)))
+
+
 static func relief_offset_y_wh(cells: Array, w: int, h: int, col: int, row: int) -> int:
-	return -RELIEF_STEP * height_at_wh(cells, w, h, col, row)
+	return chara_relief_dy(height_at_wh(cells, w, h, col, row))
 
 
 static func relief_scroll_dy(from_h: int, to_h: int, p: float) -> float:
@@ -1939,16 +1949,19 @@ static func relief_scroll_dy(from_h: int, to_h: int, p: float) -> float:
 	## RELIEF_HOP_MAX_PX で頭打ち。
 	## 降り: 補間係数を p^RELIEF_DROP_EXP にして、前半は高さを
 	## 保ち気味に後半でストンと落ちる (行き過ぎはしない)。
+	# 端点は chara_relief_dy (静止時のずれ) に一致させる。
+	# +3段の端点は接地の頭打ちで -21 になる。
+	var from_dy := float(chara_relief_dy(from_h))
+	var to_dy := float(chara_relief_dy(to_h))
 	var dh := to_h - from_h
 	if dh > 0:
 		var hop := minf(RELIEF_HOP_PX_PER_STEP * float(dh),
 			RELIEF_HOP_MAX_PX)
-		return -float(RELIEF_STEP) * lerpf(float(from_h), float(to_h), p) \
-			- hop * 4.0 * p * (1.0 - p)
+		return lerpf(from_dy, to_dy, p) - hop * 4.0 * p * (1.0 - p)
 	if dh < 0:
 		var q := pow(p, RELIEF_DROP_EXP)
-		return -float(RELIEF_STEP) * lerpf(float(from_h), float(to_h), q)
-	return -float(RELIEF_STEP) * float(from_h)
+		return lerpf(from_dy, to_dy, q)
+	return from_dy
 
 
 static func relief_is_face(cells: Array, dim: int, col: int, row: int) -> bool:
@@ -2042,6 +2055,8 @@ static func char_pass(ch: Dictionary, cells: Array, dim: int, dy_px: float) -> i
 	## (スプライト下端 + 高さずれ) の属する行で描く。行単位の
 	## ままだと、段差の入口で段面の帯がキャラを横切って一瞬
 	## 奥に隠れる (サンプルで実証され、足元基準で解消済み)。
+	## ただし足元基準で南の行へ回すのは、南セルに段面の帯が
+	## あって足元がその帯と重なる時だけ (char_pass_wh 参照)。
 	return char_pass_wh(ch, cells, dim, dim, dy_px)
 
 
@@ -2053,12 +2068,20 @@ static func char_pass_wh(ch: Dictionary, cells: Array, w: int, h: int, dy_px: fl
 	var own_h := height_at_wh(cells, w, h, cx, cy)
 	if own_h == 0 and dy_px == 0.0:
 		return base
-	if own_h < 0 and dy_px == float(-RELIEF_STEP * own_h):
-		# 窪地に静止しているキャラは自セルの行で描く。足元基準で
-		# 南の行に回すと、高くて手前にある南の壁・オブジェより
-		# 前に描かれてしまい、窪地の前後関係が逆転する (実地
-		# 報告)。スクロール補間中 (dy が静止時のずれと一致しない
-		# 間) は従来どおり足元基準で、段差の出入りの破綻を防ぐ。
+	if own_h < 0:
+		# 窪地が行き先のキャラは、静止・補間中とも自セルの行で
+		# 描く。これ以上低い段が無いので南セルに段面の帯は出ず、
+		# 足元基準で南の行へ回す理由が無い。足元基準のままだと
+		# 降りの途中で南の行のパスへ移り、手前 (南) の壁・
+		# オブジェより前に描かれてしまう (実地報告)。v0.7.9 で
+		# 入れた静止時だけの特例を、補間中まで広げたもの。
+		return base
+	if own_h == 0 and not relief_is_face_wh(cells, w, h, cx, cy + 1):
+		# 平地が行き先で、南セルに段面の帯も無いなら、足元が
+		# 帯と重なる場面は無く自セルの行で足りる。南がオブジェ
+		# 型の時はそちらが手前 (南) なので、この行が正しい
+		# 前後関係になる。帯がある時だけ足元基準で帯より前に
+		# 描く (窪みの縁に立つキャラの足元を帯で切らない)。
 		return base
 	var foot_row := cy + (1 if is_big(ch.get("gigant")) else 0)
 	var foot := foot_row * CHIP_SIZE + CHARA_FOOT + int(round(dy_px))
@@ -2344,7 +2367,7 @@ func _chara_dy(ch: Dictionary, cells: Array, dims: Vector2i, scrolling: bool) ->
 		if scrolling and _scroll_from_h != _scroll_to_h:
 			var p := 1.0 - pow(1.0 - _scroll_t, 3.0)
 			return relief_scroll_dy(_scroll_from_h, _scroll_to_h, p)
-		return -float(RELIEF_STEP) * float(_scroll_to_h)
+		return float(chara_relief_dy(_scroll_to_h))
 	return float(relief_offset_y_wh(cells, dims.x, dims.y,
 		int(ch.get("x", 0)), int(ch.get("y", 0))))
 
