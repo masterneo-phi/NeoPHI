@@ -281,6 +281,12 @@ var _save_flush_acc := 0.0
 var bgm_name := ""
 ## BGM の再生速度(%)(第5段)。
 var bgm_speed := 100
+## エリアから通知された BGM (fx bgm の上書きを外した時の戻り先)。
+var _bgm_area_name := ""
+## スイッチ動作 70 (fx bgm) による BGM の上書き。空なら上書きなし。
+## 上書き中はエリア移動の #bgm より優先され、"off" の fx bgm、
+## 切断、世界移動で解除される。
+var _bgm_override_name := ""
 ## 音の司令塔(全タブ共有)。メイン画面が setup の後に渡す。
 var _sound_engine: PhiSoundEngine = null
 # 壁ぶつかり検出 (第18段)。移動を送るたびに武装し、次の盤面が
@@ -2776,6 +2782,11 @@ func _on_transfer_completed() -> void:
 	var old_port := port
 	host = session.host
 	port = session.port
+	# fx bgm の上書きは移動元の世界の演出なので、追随先へは
+	# 持ち越さない。エリアの曲は移動先サーバがログイン初期化で
+	# 送り直す #bgm で改めて覚える。
+	_bgm_area_name = ""
+	_bgm_override_name = ""
 	_reset_map_state()
 	# 地図の大きさも新しい世界で交渉し直す。接続は開いたまま
 	# 差し替わるので「開いた」検出が立たず、昇格試行は再武装
@@ -2982,6 +2993,9 @@ func _on_session_closed() -> void:
 	_v6_self_id = -1
 	_hide_v6_panels()
 	# BGM は切断で止める(Philly と同じく曲名も空に戻す)。
+	# fx bgm の上書きも世界ごとの演出なので一緒に落とす。
+	_bgm_area_name = ""
+	_bgm_override_name = ""
 	if not bgm_name.is_empty():
 		bgm_name = ""
 		bgm_speed = 100
@@ -3159,8 +3173,11 @@ func _on_event(event: Dictionary) -> void:
 		"bgm":
 			# BGM 通知(第5段)。同じ曲名なら何もしない(Philly と
 			# 同じく再生し直さない)。鳴らす判断はメイン画面。
+			# fx bgm の上書き中は、エリアの曲は戻り先として覚える
+			# だけで再生は切り替えない。
 			var new_bgm := str(event.get("name", ""))
-			if new_bgm != bgm_name:
+			_bgm_area_name = new_bgm
+			if _bgm_override_name.is_empty() and new_bgm != bgm_name:
 				bgm_name = new_bgm
 				bgm_changed.emit()
 		"bgmSpeed":
@@ -4411,8 +4428,13 @@ func _append_log_image(url: String, want_w: int = 0, want_h: int = 0) -> void:
 
 func _handle_fx(ev: Dictionary) -> void:
 	## FX イベントの振り分け。文字・暗転・ワイプ・振動・発光は
-	## MapView の演出状態へ、画像系はここで捌く。
+	## MapView の演出状態へ、画像系はここで捌く。効果音と
+	## BGM 変更は音の担当なのでここで捌く。
 	match str(ev.get("kind", "")):
+		"se":
+			_fx_play_se(ev)
+		"bgm":
+			_fx_set_bgm(str(ev.get("name", "")))
 		"img":
 			_fx_request_image(ev)
 		"imgdata":
@@ -4428,6 +4450,37 @@ func _handle_fx(ev: Dictionary) -> void:
 			_fx_finish_image(str(ev.get("name", "")))
 		_:
 			map_view.apply_fx(ev)
+
+
+func _fx_play_se(ev: Dictionary) -> void:
+	## 効果音 (動作 69)。sound/se/<name>.wav を count 回、
+	## interval ms 間隔で鳴らす。再生は効果音設定に従い、
+	## ファイルが無ければ無音 (既存の SE 再生の流儀)。
+	var file_name := str(ev.get("name", "")) + ".wav"
+	var count := clampi(int(ev.get("count", 1)), 1, 100)
+	var interval := clampi(int(ev.get("interval", 1000)), 100, 60000)
+	_play_se(file_name)
+	for i in range(1, count):
+		await get_tree().create_timer(interval / 1000.0).timeout
+		if not is_inside_tree():
+			return
+		_play_se(file_name)
+
+
+func _fx_set_bgm(new_name: String) -> void:
+	## BGM の上書き (動作 70)。"off" で上書きを外してエリアの
+	## BGM に戻す。それ以外は、エリア移動で #bgm が来ても
+	## 切り替わらない上書きとして保持する。
+	if new_name == "off":
+		_bgm_override_name = ""
+		if bgm_name != _bgm_area_name:
+			bgm_name = _bgm_area_name
+			bgm_changed.emit()
+		return
+	_bgm_override_name = new_name
+	if bgm_name != new_name:
+		bgm_name = new_name
+		bgm_changed.emit()
 
 
 func _fx_request_image(ev: Dictionary) -> void:

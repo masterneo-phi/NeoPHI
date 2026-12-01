@@ -631,6 +631,19 @@ func _dispatch_command(text: String, raw: PackedByteArray) -> Array[Dictionary]:
 	return []
 
 
+static func _fx_se_name_ok(name: String) -> bool:
+	## 効果音名の検査。サーバの画像名規則と同じ (英数字と
+	## `_` と `-`、1〜15文字)。パス区切り等は許さない。
+	if name.length() < 1 or name.length() > 15:
+		return false
+	for i in range(name.length()):
+		var c := name[i]
+		if not ((c >= "A" and c <= "Z") or (c >= "a" and c <= "z")
+				or (c >= "0" and c <= "9") or c == "_" or c == "-"):
+			return false
+	return true
+
+
 func _parse_fx(text: String) -> Variant:
 	## `#fx <kind> <args...>` (DM 演出拡張) をイベントにする。
 	## 読めない・未知の kind は null (無視される)。
@@ -710,6 +723,38 @@ func _parse_fx(text: String) -> Variant:
 			if du4 == null:
 				return null
 			return {"type": "fx", "kind": "glow", "dur": int(du4)}
+		"se":
+			# 効果音 (動作 69)。`se <name> [count interval]`。
+			# name はサーバの画像名規則と同じ (英数字と _ と -、
+			# 15文字まで)。count は 1〜100、interval は
+			# 100〜60000ms に丸める。ファイルが無ければ無音。
+			var p := _split_ws(args)
+			if p.size() < 1 or not _fx_se_name_ok(p[0]):
+				return null
+			var count := 1
+			var interval := 1000
+			if p.size() >= 2:
+				var cv: Variant = _py_int(p[1])
+				if cv == null:
+					return null
+				count = clampi(int(cv), 1, 100)
+			if p.size() >= 3:
+				var iv: Variant = _py_int(p[2])
+				if iv == null:
+					return null
+				interval = clampi(int(iv), 100, 60000)
+			return {"type": "fx", "kind": "se", "name": p[0],
+				"count": count, "interval": interval}
+		"bgm":
+			# BGM 変更 (動作 70)。`bgm <name>` で上書き、
+			# `bgm off` でエリアの BGM へ戻す。名前の `.mid`
+			# 補完は #bgm 行と同じ規則。
+			var bgm_arg := args.strip_edges()
+			if bgm_arg.is_empty():
+				return null
+			if bgm_arg != "off" and not bgm_arg.contains("."):
+				bgm_arg += ".mid"
+			return {"type": "fx", "kind": "bgm", "name": bgm_arg}
 		"clear":
 			return {"type": "fx", "kind": "clear"}
 	return null
