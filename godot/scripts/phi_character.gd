@@ -240,6 +240,21 @@ var _fx_img_wait := {}
 var _img_requests := {}
 var _img_queue: Array[String] = []
 var _img_rebuild_queued := false
+## ログ欄が最後にリサイズされた時刻 (msec) とフレーム番号。
+## リサイズの連続中は全体の描き直しを後回しにするための印
+## (第145段)。
+var _log_resize_msec := -1000000
+var _log_resize_frame := -1000000
+## リサイズ由来の描き直し要求が保留中か (第145段)。
+var _log_resize_rebuild_pending := false
+## リサイズが落ち着いたとみなす条件 (第145段): 最後の
+## リサイズから 1 フレーム経過、または 250 ミリ秒経過の
+## 早い方。フレーム基準があるので、止まったリサイズへの
+## 追随 (画像の合わせ直し等) は数フレームで済む。ドラッグ
+## の連続中は毎フレーム印が更新されるので、描き直しは
+## 走らない。
+const LOG_RESIZE_SETTLE_MSEC := 250
+const LOG_RESIZE_SETTLE_FRAMES := 1
 ## 埋め込み画像を合わせた時のログ欄の幅 (幅変更での描き直し判定用)。
 var _img_fit_width := 0.0
 ## ログを最後に描いた時の本文サイズ (時刻サイズ統一のための描き直し判定用)。
@@ -4623,13 +4638,16 @@ func _on_log_view_resized() -> void:
 	## ログ欄の幅が変わったら、埋め込み画像を幅に合わせ直す
 	## (描き直しは既存の仕組みに寄せ、幅が少し動いただけでは
 	## 揺らさない)。
+	## リサイズの連続を数える (描き直しの後回し判定用、第145段)。
+	_log_resize_msec = Time.get_ticks_msec()
+	_log_resize_frame = Engine.get_process_frames()
 	if _log_lines.is_empty() or log_view == null:
 		return
 	if absf(log_view.size.x - _img_fit_width) < 8.0:
 		return
 	for entry in _log_lines:
 		if not (entry.get("imgs", []) as Array).is_empty():
-			_queue_log_rebuild()
+			_queue_log_rebuild_after_resize()
 			return
 
 
@@ -4639,6 +4657,30 @@ func _queue_log_rebuild() -> void:
 		return
 	_img_rebuild_queued = true
 	call_deferred("_rebuild_log_view")
+
+
+func _queue_log_rebuild_after_resize() -> void:
+	## リサイズ由来の描き直し要求は、リサイズが落ち着くまで
+	## 保留する (第145段)。リサイズの連続のたびに一番重い
+	## 全体描き直しが走るのを防ぎ、最終サイズで1回だけ
+	## 描き直す。他の由来 (画像到着・文字サイズ変更等) の
+	## 要求は、従来どおり _queue_log_rebuild が即座に受ける。
+	if _log_resize_rebuild_pending:
+		return
+	_log_resize_rebuild_pending = true
+	call_deferred("_log_resize_rebuild_tick")
+
+
+func _log_resize_rebuild_tick() -> void:
+	## リサイズが落ち着いたら、保留した描き直しを実行する。
+	## まだリサイズが続いていたら、次のフレームで見直す
+	## (第145段)。
+	if Engine.get_process_frames() - _log_resize_frame >= LOG_RESIZE_SETTLE_FRAMES \
+			or Time.get_ticks_msec() - _log_resize_msec >= LOG_RESIZE_SETTLE_MSEC:
+		_log_resize_rebuild_pending = false
+		_queue_log_rebuild()
+		return
+	call_deferred("_log_resize_rebuild_tick")
 
 
 ## 1回の表示で出す最大行数と時間 (ミリ秒)。残りは次の

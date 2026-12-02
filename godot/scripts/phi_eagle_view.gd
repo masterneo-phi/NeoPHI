@@ -25,6 +25,18 @@ var _items_tex: Texture2D = null
 var _person_tex: Texture2D = null
 ## 人の歩行アニメーションのフレーム (0/1、500ms 切替)。
 var _anim_frame := 0
+## リサイズの最終印 (時刻 msec とフレーム番号、第145段)。
+## 窓のリサイズの連続中に、盤全体の描画が連続で走って
+## 重くなるのを防ぐため、落ち着いてから1回だけ描く。
+var _resize_msec := -1000000
+var _resize_frame := -1000000
+## リサイズ由来の描き直しが保留中か (第145段)。
+var _resize_pending := false
+## リサイズが落ち着いたとみなす条件 (第145段): 最後の
+## リサイズから 1 フレーム経過、または 200 ミリ秒経過の
+## 早い方。
+const RESIZE_SETTLE_MSEC := 200
+const RESIZE_SETTLE_FRAMES := 1
 
 
 func set_event(event: Dictionary, assets: GameAssets, mapset: String, zoom: float, defines: Dictionary = {}) -> void:
@@ -115,7 +127,34 @@ func _sheet_for(cell: Dictionary) -> Texture2D:
 
 func _init() -> void:
 	# 窓のリサイズで割り当てが変わったら、新しい倍率で描き直す。
-	resized.connect(queue_redraw)
+	# ただしリサイズの連続中は描かず、落ち着いてから1回だけ
+	# 描く (第145段)。
+	resized.connect(_on_resized_settle)
+
+
+func _on_resized_settle() -> void:
+	_resize_msec = Time.get_ticks_msec()
+	_resize_frame = Engine.get_process_frames()
+	if _resize_pending:
+		return
+	_resize_pending = true
+	call_deferred("_resize_tick")
+
+
+func _resize_tick() -> void:
+	## リサイズが落ち着いたら、保留した描き直しを実行する。
+	## まだ続いていたら、次のフレームで見直す (第145段)。
+	if Engine.get_process_frames() - _resize_frame >= RESIZE_SETTLE_FRAMES \
+			or Time.get_ticks_msec() - _resize_msec >= RESIZE_SETTLE_MSEC:
+		_resize_pending = false
+		queue_redraw()
+		return
+	call_deferred("_resize_tick")
+
+
+func debug_resize_pending() -> bool:
+	## テスト用: リサイズ後の描き直しが保留中か。
+	return _resize_pending
 
 
 func _draw() -> void:
