@@ -523,6 +523,10 @@ const PET_HOP_DURATION := 0.30
 ## マスが隣へ変わったらホップを始める。
 var _pet_drawn_cell: Dictionary = {}
 var _pet_hop_at: Dictionary = {}
+## ワイプの所要時間 (秒)。on の覆い・off の開き・off 状態の
+## 後片付け判定で共通に使う (第146段で 1.0 → 0.5 に半分化。
+## 移動時の暗転が長いという利用者の指摘への対処)。
+const FX_WIPE_DURATION := 0.5
 var _fx_dark := {}
 var _fx_wipe := {}
 var _fx_glow := {}
@@ -530,6 +534,14 @@ var _fx_img := {}
 var _fx_shake_until := 0.0
 var _fx_shake_amp := 0.0
 var _glow_tex: Texture2D = null
+## キャラの足元の影 (第146段)。試作 B 案の「足元の柔らかい影」
+## だけを全キャラ (ペット含む) へ付ける。輪郭は元グラに描かれて
+## いるため付けない。影は接地感と、淡い床での分離を助ける。
+## SHADOW_ALPHA は中心の濃さ、SHADOW_HEIGHT_RATIO は影の幅に
+## 対する高さ。濃すぎ・大きすぎにならない値にしてある。
+const SHADOW_ALPHA := 0.45
+const SHADOW_HEIGHT_RATIO := 0.30
+var _shadow_tex: Texture2D = null
 
 ## 地図がまだ届いていない間に地図欄へ出すタイトルロゴ。
 const LOGO_PATH := "res://assets/logo.png"
@@ -1206,6 +1218,8 @@ func _draw_pet_sprite(type_id: String, dir: String, cell: Vector2i, z: float, po
 	var base_y := cell.y * CHIP_SIZE + (CHIP_SIZE - PET_CELL) / 2 - CHARA_Y_ABOVE_FLOOR + MAP_TOP
 	var bob := pet_idle_bob(active, _anim_frame)
 	var modulate := Color(1, 1, 1, 1.0) if active != 0 else Color(1, 1, 1, 0.55)
+	# 足元の影は bob と同じ式で y を決め、本体に追随させる。
+	_draw_chara_shadow(base_x, base_y + bob, PET_CELL, PET_CELL, z, po, modulate.a)
 	draw_texture_rect_region(_pet_tex,
 		Rect2(base_x * z + po.x, (base_y + bob) * z + po.y, PET_CELL * z, PET_CELL * z),
 		src, modulate)
@@ -2471,6 +2485,28 @@ func _draw_item(cell: Dictionary, col: int, row: int, z: float, dy_px: int = 0) 
 			Rect2(src_x, 0, s, s))
 
 
+static func chara_shadow_rect(base_x: float, base_y: float, dw: float, dh: float) -> Rect2:
+	## 足元の影の矩形 (拡大前のマップ座標、第146段)。中心は
+	## スプライトの下端中央 (足元)。幅はスプライト幅と同じ、
+	## 高さは幅の SHADOW_HEIGHT_RATIO 倍。
+	var w := dw
+	var h := w * SHADOW_HEIGHT_RATIO
+	return Rect2(base_x + dw * 0.5 - w * 0.5, base_y + dh - h * 0.5, w, h)
+
+
+func _draw_chara_shadow(base_x: float, base_y: float, dw: float, dh: float, z: float, po: Vector2, alpha: float) -> void:
+	## 足元の影を 1 枚描く。alpha は本体の modulate の薄さを
+	## 引き継ぐ (残像・休止中ペットは影も薄くなる)。テクスチャは
+	## 生成済みをキャッシュから使い回すため、毎フレームの追加
+	## コストは draw 1 回だけ。
+	if alpha <= 0.0:
+		return
+	var r := chara_shadow_rect(base_x, base_y, dw, dh)
+	draw_texture_rect(_shadow_texture(),
+		Rect2(r.position.x * z + po.x, r.position.y * z + po.y, r.size.x * z, r.size.y * z),
+		false, Color(1, 1, 1, alpha))
+
+
 func _draw_chara(ch: Dictionary, dx: int, z: float, tex_override: Texture2D = null, modulate := Color.WHITE, po := Vector2.ZERO) -> void:
 	var rect := chara_src_rect(ch.get("dir", "F"), ch.get("gigant", "#"), _anim_frame)
 	var sw := rect.size.x
@@ -2486,6 +2522,7 @@ func _draw_chara(ch: Dictionary, dx: int, z: float, tex_override: Texture2D = nu
 	if tex == null and assets != null:
 		tex = assets.chara(str(ch.get("name", "")), str(ch.get("gra", "")), int(ch.get("default", 0)))
 	if tex == null:
+		_draw_chara_shadow(base_x, base_y, dw, dh, z, po, modulate.a)
 		draw_rect(Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), Color.YELLOW)
 		_draw_placeholder_initial(ch, base_x, base_y, int(dw), int(dh), z)
 		return
@@ -2493,8 +2530,10 @@ func _draw_chara(ch: Dictionary, dx: int, z: float, tex_override: Texture2D = nu
 	if magnify != null:
 		var m: Dictionary = magnify
 		var d := _magnified_dst(base_x, base_y, m)
+		_draw_chara_shadow(d[0], d[1], d[2], d[3], z, po, modulate.a)
 		draw_texture_rect_region(tex, Rect2(d[0] * z + po.x, d[1] * z + po.y, d[2] * z, d[3] * z), rect, modulate)
 		return
+	_draw_chara_shadow(base_x, base_y, dw, dh, z, po, modulate.a)
 	draw_texture_rect_region(tex, Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), rect, modulate)
 
 
@@ -2620,7 +2659,7 @@ func _fx_prune(now: float) -> void:
 		if iuntil > 0.0 and now > iuntil:
 			_fx_img = {}
 	if not _fx_wipe.is_empty() and str(_fx_wipe.get("dir", "on")) == "off":
-		if now - float(_fx_wipe.get("started", 0.0)) >= 1.0:
+		if now - float(_fx_wipe.get("started", 0.0)) >= FX_WIPE_DURATION:
 			_fx_wipe = {}
 
 
@@ -2673,6 +2712,25 @@ func _glow_texture() -> Texture2D:
 			img.set_pixel(x, y, Color(1.0, 0.95, 0.8, a * a))
 	_glow_tex = ImageTexture.create_from_image(img)
 	return _glow_tex
+
+
+func _shadow_texture() -> Texture2D:
+	## 足元の影の楕円グラデーション (黒、中心が SHADOW_ALPHA で
+	## 外へ透明に)。初回に生成してキャッシュする (第146段)。
+	if _shadow_tex != null:
+		return _shadow_tex
+	var w := 64
+	var h := 32
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var center := Vector2(w, h) * 0.5
+	for y in h:
+		for x in w:
+			var d := Vector2((float(x) + 0.5 - center.x) / center.x,
+				(float(y) + 0.5 - center.y) / center.y).length()
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(0, 0, 0, a * a * SHADOW_ALPHA))
+	_shadow_tex = ImageTexture.create_from_image(img)
+	return _shadow_tex
 
 
 const FX_TEXT_BASE_PX := 32.0
@@ -2751,9 +2809,9 @@ func _draw_fx_texts(now: float) -> void:
 
 
 func _draw_fx_wipe(now: float) -> void:
-	## ワイプ (1 秒固定)。on = 覆う方向、off = 逆再生で開く方向。
-	## on の完了状態は off が来るまで保持する。
-	var p := clampf((now - float(_fx_wipe.get("started", 0.0))) / 1.0, 0.0, 1.0)
+	## ワイプ (FX_WIPE_DURATION 秒)。on = 覆う方向、off = 逆再生で
+	## 開く方向。on の完了状態は off が来るまで保持する。
+	var p := clampf((now - float(_fx_wipe.get("started", 0.0))) / FX_WIPE_DURATION, 0.0, 1.0)
 	var c := p if str(_fx_wipe.get("dir", "on")) == "on" else 1.0 - p
 	if c <= 0.0:
 		return

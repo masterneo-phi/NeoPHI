@@ -33,13 +33,15 @@ func _run() -> void:
 	session.set("_pending_lines", pending)
 	session.call("_process_pending_lines")
 	check(counter[0] == PhiSession.MAX_LINES_PER_POLL, "one pass processes the cap (got %d)" % counter[0])
-	check(session.get("_pending_lines").size() == 1000 - PhiSession.MAX_LINES_PER_POLL, "rest stays queued")
+	# 第146段で消費が先頭インデックス方式になったため、残り行数は
+	# 生の配列サイズではなく pending_line_count() で確かめる。
+	check(session.pending_line_count() == 1000 - PhiSession.MAX_LINES_PER_POLL, "rest stays queued")
 	var guard := 0
-	while not (session.get("_pending_lines") as Array).is_empty() and guard < 50:
+	while session.has_pending_lines() and guard < 50:
 		session.call("_process_pending_lines")
 		guard += 1
 	check(counter[0] == 1000, "all lines processed after more passes (got %d)" % counter[0])
-	check(session.get("_pending_lines").is_empty(), "queue drained")
+	check(not session.has_pending_lines(), "queue drained")
 
 	# (2a) append_lines: まとめて書いても append_line の繰り返しと
 	# 同じ結果になる。HTML のヘッダは初回だけ。

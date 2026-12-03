@@ -34,6 +34,20 @@ const WARN_AFTER := 180.0
 ## 受信は続ける。1 回の処理を短く保ち、poll_burst で受信と
 ## 処理を細かく交互に回すのが効く。
 const MAX_LINES_PER_POLL := 120
+## 未処理行キューの上限 (行数、第146段)。消費は先頭インデックス
+## 方式で償却 O(1) にしてあるが、メインスレッドが長く止まる事態
+## でも滞留が際限なく膨らまないよう、ここまで溜まったら取り込み
+## を止めてソケット側に背圧を掛ける (行は捨てない。処理が進んで
+## 上限を下回れば次の poll で取り込む)。洪水表示の閾値 (300 行)
+## や通常のバースト (数千行) より十分大きな値。
+const MAX_PENDING_LINES := 20000
+## 受信スレッドが運ぶ塊の滞留上限 (バイト数、第146段)。達したら
+## スレッドはソケットを読まずに待ち、送信側へ背圧を掛ける
+## (塊は捨てない)。
+const MAX_INBOX_BYTES := 16 * 1024 * 1024
+## 未処理行の消費済み先頭がこの行数を超えたら、残りを切り詰めて
+## 先頭を 0 に戻す (償却 O(1) を保つための間引き間隔、第146段)。
+const PENDING_COMPACT_AT := 1024
 ## 接続の制限時間 (秒)
 const CONNECT_TIMEOUT := 10.0
 ## 正常ログアウト (`exit`) を送ってから、サーバが `#close` で
@@ -94,6 +108,8 @@ var _reader_thread: Thread = null
 var _reader_stop := false
 var _inbox_mutex := Mutex.new()
 var _inbox_chunks: Array[PackedByteArray] = []
+## _inbox_chunks の合計バイト数 (_inbox_mutex で守る、第146段)。
+var _inbox_bytes := 0
 var _outbox_mutex := Mutex.new()
 var _outbox_bytes := PackedByteArray()
 ## スレッドが観測した接続状態 (StreamPeerTCP.STATUS_*)。
@@ -106,6 +122,11 @@ var _out_buffer := PackedByteArray()
 ## 留まった時に続きから処理し、移動したら捨てる (Python 版の
 ## pending_lines と同じ)。
 var _pending_lines: Array[PackedByteArray] = []
+## _pending_lines の消費済み先頭位置 (第146段)。pop_front() は
+## 残り要素の転記が毎回掛かり、溜まるほど処理が重くなってさらに
+## 溜まる悪循環の元だったため、先頭インデックスで消費し、
+## 消費済み分は PENDING_COMPACT_AT ごとにまとめて落とす。
+var _pending_head := 0
 ## 系統魔法の前に武器を外す (Philly の AutoUnequipSystemMagic)。
 ## 既定 on、装備し直し (AutoEquipSystemMagic) は既定 off。
 var auto_unequip_enabled := true
@@ -237,7 +258,7 @@ func connect_to(p_host: String, p_port: int, p_char_id: String) -> void:
 	_stop_reader()
 	_cancel_transfer_for_close()
 	_lines.reset()
-	_pending_lines.clear()
+	_reset_pending_lines()
 	_clear_inbox()
 	_reset_v6()
 	_parser = PhiParser.new()
@@ -488,27 +509,52 @@ func _drain_and_process_final() -> void:
 		_inbox_mutex.lock()
 		var left := not _inbox_chunks.is_empty()
 		_inbox_mutex.unlock()
-		if _pending_lines.is_empty() and not left:
+		if not has_pending_lines() and not left:
 			break
 		OS.delay_msec(1)
 
 
 func _drain_available() -> void:
 	## ソケットに届いているバイトを未処理行へ移す。
+	## 未処理行が上限 (MAX_PENDING_LINES) まで溜まっている時は
+	## 取り込まず、届いたバイトはソケット/inbox 側に残して背圧に
+	## する (行は捨てない。第146段)。
+	if pending_line_count() >= MAX_PENDING_LINES:
+		return
 	if _reader_active():
 		# スレッドが運んできた塊を行へ分ける (第75段)。
 		var chunks: Array[PackedByteArray] = []
 		_inbox_mutex.lock()
 		chunks = _inbox_chunks
 		_inbox_chunks = []
+		_inbox_bytes = 0
 		_inbox_mutex.unlock()
+		var fed := 0
 		for chunk in chunks:
 			if chunk.is_empty():
+				fed += 1
 				continue
+			if pending_line_count() >= MAX_PENDING_LINES:
+				break
 			_last_recv_msec = Time.get_ticks_msec()
 			_keepalive_sent = false
 			_warned = false
 			_feed_lines(chunk)
+			fed += 1
+		if fed < chunks.size():
+			# 上限で止めた残りは inbox の先頭へ戻す (その間に
+			# スレッドが運んできた新しい塊より前。第146段)。
+			var rest := chunks.slice(fed)
+			var rest_bytes := 0
+			for c in rest:
+				rest_bytes += c.size()
+			_inbox_mutex.lock()
+			var merged: Array[PackedByteArray] = []
+			merged.append_array(rest)
+			merged.append_array(_inbox_chunks)
+			_inbox_chunks = merged
+			_inbox_bytes += rest_bytes
+			_inbox_mutex.unlock()
 		return
 	var guard := 0
 	while _tcp.get_available_bytes() > 0 and guard < 64:
@@ -594,6 +640,7 @@ func _stop_reader_draining_outbox() -> void:
 func _clear_inbox() -> void:
 	_inbox_mutex.lock()
 	_inbox_chunks = []
+	_inbox_bytes = 0
 	_inbox_mutex.unlock()
 	_outbox_mutex.lock()
 	_outbox_bytes = PackedByteArray()
@@ -635,12 +682,21 @@ func _reader_loop() -> void:
 			# 切断として処理する。
 		var avail := peer.get_available_bytes()
 		if avail > 0:
+			# 滞留が上限に達していたら読まずに待つ (背圧。
+			# 第146段)。outbox の送出は上の処理で続いている。
+			_inbox_mutex.lock()
+			var inbox_full := _inbox_bytes >= MAX_INBOX_BYTES
+			_inbox_mutex.unlock()
+			if inbox_full:
+				OS.delay_msec(1)
+				continue
 			var res := peer.get_data(avail)
 			if res[0] == OK:
 				var chunk: PackedByteArray = res[1]
 				if not chunk.is_empty():
 					_inbox_mutex.lock()
 					_inbox_chunks.append(chunk)
+					_inbox_bytes += chunk.size()
 					_inbox_mutex.unlock()
 			continue
 		OS.delay_msec(1)
@@ -657,12 +713,12 @@ func _notification(what: int) -> void:
 
 func has_pending_lines() -> bool:
 	## 受信したのに未処理の行が残っているか。
-	return not _pending_lines.is_empty()
+	return _pending_head < _pending_lines.size()
 
 
 func pending_line_count() -> int:
 	## 未処理行の数 (描き直しの後回し判定などに使う)。
-	return _pending_lines.size()
+	return _pending_lines.size() - _pending_head
 
 
 func poll_burst() -> void:
@@ -687,17 +743,41 @@ func poll_burst() -> void:
 var process_budget_msec := 8
 
 
+func _reset_pending_lines() -> void:
+	## 未処理行を丸ごと捨てる (接続し直し・世界移動の確定時)。
+	_pending_lines.clear()
+	_pending_head = 0
+
+
+func _compact_pending_lines() -> void:
+	## 消費済みの先頭を落とす (第146段)。空になっていれば丸ごと
+	## 捨て、溜まっていれば残りを切り詰める。どちらの頻度も
+	## 消費行数に比例するため、消費は償却 O(1) に収まる。
+	if _pending_head == 0:
+		return
+	if _pending_head >= _pending_lines.size():
+		_pending_lines.clear()
+		_pending_head = 0
+	elif _pending_head >= PENDING_COMPACT_AT:
+		_pending_lines = _pending_lines.slice(_pending_head)
+		_pending_head = 0
+
+
 func _process_pending_lines() -> void:
 	## 溜まった受信行を処理する。1 回で処理する行数は
 	## MAX_LINES_PER_POLL まで、時間は process_budget_msec まで
-	## (理由は定数のコメント参照)。
+	## (理由は定数のコメント参照)。消費は先頭インデックス方式
+	## (第146段。pop_front の転記コストを無くす)。
 	var count := 0
 	var start := Time.get_ticks_msec()
-	while not _pending_lines.is_empty() and _transfer_stage == "" and count < MAX_LINES_PER_POLL:
-		_process_line(_pending_lines.pop_front())
+	while _pending_head < _pending_lines.size() and _transfer_stage == "" and count < MAX_LINES_PER_POLL:
+		var line := _pending_lines[_pending_head]
+		_pending_head += 1
+		_process_line(line)
 		count += 1
 		if count % 16 == 0 and Time.get_ticks_msec() - start >= process_budget_msec:
 			break
+	_compact_pending_lines()
 
 
 func _process_line(line: PackedByteArray) -> void:
@@ -930,7 +1010,7 @@ func _complete_transfer() -> void:
 	host = _transfer_host
 	port = _transfer_port
 	_send_queue.clear()
-	_pending_lines.clear()
+	_reset_pending_lines()
 	_clear_inbox()
 	_out_buffer = _dst_out
 	_dst_out = PackedByteArray()
