@@ -41,6 +41,9 @@ signal transfer_confirm_requested(host: String, port: int)
 signal transfer_followed(old_host: String, old_port: int)
 ## 新規キャラクター作成が完了した(表示名を渡す。第7段)。
 signal register_completed(display_name: String)
+## 鑑定リストに変化があった (第147段)。Main が開いている
+## 鑑定リスト窓を更新するために使う。
+signal appraisal_changed
 ## 登録ファイルの無い接続 (手入力の ID など) で、サーバから
 ## 名前が届いた (第134段)。Main が一覧への登録を行う。
 signal auto_register_ready
@@ -146,6 +149,11 @@ var _cut_by_other := false
 var _applied_size := 0
 
 var _player_name := ""
+## 鑑定リスト (第147段)。アイテム用と魔法用で別々に持ち、
+## キャラ名が分かった時点で保存先に結び付ける。
+var _appr_item := PhiAppraisal.new(PhiAppraisal.KIND_ITEM)
+var _appr_magic := PhiAppraisal.new(PhiAppraisal.KIND_MAGIC)
+var _appr_bound_name := ""
 ## ペット (PHIDM NEO v2.0)。自分のペットと、周囲のキャラの
 ## ペット (キャラ名 → ペット辞書)。サーバに実体は無く、
 ## 表示は MapView と StatusPanel が担う。
@@ -698,6 +706,60 @@ func add_priv_history(line: String) -> void:
 
 func log_buffer() -> Array[Dictionary]:
 	return _log_lines.duplicate()
+
+
+# -- 鑑定リスト (第147段) ------------------------------------------------
+
+func _feed_appraisal(text: String) -> void:
+	## ログの表示行 (複数行あり) を鑑定の取り込みへ流す。
+	## アイテム側が取り込み中の行は魔法側へ渡さない (アイテム
+	## 鑑定の中に出る Spell 行などを魔法と誤認しないため)。
+	for line in text.split("\n"):
+		var was_capturing := _appr_item.is_capturing()
+		var rec := _appr_item.feed_line(line)
+		if not rec.is_empty():
+			appraisal_changed.emit()
+		if not was_capturing and not _appr_item.is_capturing():
+			var mrec := _appr_magic.feed_line(line)
+			if not mrec.is_empty():
+				appraisal_changed.emit()
+
+
+func _bind_appraisal() -> void:
+	## キャラ名が確定したら、鑑定リストの保存先を結び付ける。
+	if _player_name.is_empty() or _appr_bound_name == _player_name:
+		return
+	_appr_bound_name = _player_name
+	_appr_item.bind(_player_name)
+	_appr_magic.bind(_player_name)
+	appraisal_changed.emit()
+
+
+func appraisal_entries(kind: String) -> Array:
+	## 鑑定リスト窓が使う読み出し (名前順の [{name, text, date}])。
+	if kind == PhiAppraisal.KIND_MAGIC:
+		return _appr_magic.entries_sorted()
+	return _appr_item.entries_sorted()
+
+
+func appraisal_remove(kind: String, name: String) -> void:
+	## 鑑定リスト窓からの削除。
+	var store := _appr_magic if kind == PhiAppraisal.KIND_MAGIC else _appr_item
+	if store.remove(name):
+		appraisal_changed.emit()
+
+
+func appraisal_owner_name() -> String:
+	return _player_name
+
+
+func flush_appraisal() -> void:
+	## 取り込み中の鑑定ブロックを確定させる (リストを開く直前に
+	## 呼ぶ。最後の鑑定が次の行待ちで残るのを防ぐ)。
+	if not _appr_item.flush().is_empty():
+		appraisal_changed.emit()
+	if not _appr_magic.flush().is_empty():
+		appraisal_changed.emit()
 
 
 func image_refs() -> Array[Dictionary]:
@@ -3087,6 +3149,11 @@ func _on_event(event: Dictionary) -> void:
 			if not flooding_now:
 				_collect_image_refs(raw)
 			log_message(channel, plain, raw)
+			# 鑑定リストの取り込み (第147段)。表示とは独立に、
+			# ログ行から鑑定結果ブロックを拾う。洪水時も止めない
+			# (軽い照合だけなので受信の滞りの原因にならない)。
+			if channel == "log":
+				_feed_appraisal(plain)
 			# サーバからの「ほかのクライアントが接続した」という
 			# 知らせ。切断時のログで理由が分かるよう覚えておく。
 			if plain.contains("accessed by other"):
@@ -5095,6 +5162,8 @@ func _accept_player_name(new_name: String) -> void:
 		return
 	_player_name = new_name
 	map_view.player_name = _player_name
+	# 鑑定リストの保存先はキャラ名で決まる (第147段)。
+	_bind_appraisal()
 	# ペット・職業は自分の名前で引き直す (申告フレームが
 	# 名前より先に届いた場合の取り直し)。
 	_sync_pet_views()

@@ -205,6 +205,9 @@ var _medit_tab: PhiCharacter = null
 var _sound_test_window: PhiSoundTestWindow = null
 var _chip_viewer: PhiChipViewer = null
 var _chara_viewer: PhiCharaViewer = null
+## 鑑定リスト窓 (第147段)。アイテム用と魔法用で別々に持つ。
+var _detect_list_window: PhiAppraisalWindow = null
+var _analyze_list_window: PhiAppraisalWindow = null
 var _image_list: ItemList = null
 var _image_preview: TextureRect = null
 var _image_status: Label = null
@@ -860,6 +863,7 @@ func _refresh_dialog_themes() -> void:
 			_alt_confirm_dialog, _mm_confirm, _mm_text_dialog,
 			_image_window, _eagle_window, _medit_window,
 			_sound_test_window, _chip_viewer, _chara_viewer,
+			_detect_list_window, _analyze_list_window,
 			_unew_panel]:
 		if win != null:
 			wins.append(win)
@@ -1538,6 +1542,7 @@ func _create_tab() -> PhiCharacter:
 	tab.status_changed.connect(_on_tab_status_changed.bind(tab))
 	tab.register_completed.connect(_on_tab_register_completed.bind(tab))
 	tab.auto_register_ready.connect(_on_tab_auto_register_ready.bind(tab))
+	tab.appraisal_changed.connect(_on_tab_appraisal_changed.bind(tab))
 	tab.screenshot_requested.connect(_save_screenshot)
 	_tab_container.add_child(tab)
 	_tabs.append(tab)
@@ -1693,6 +1698,10 @@ func _activate_tab(tab: PhiCharacter) -> void:
 	_apply_tab_bgm(tab)
 	if _priv_window != null and _priv_window.visible:
 		_refresh_priv_window_for_active_tab()
+	if _detect_list_window != null and _detect_list_window.visible:
+		_bind_appraisal_window(_detect_list_window)
+	if _analyze_list_window != null and _analyze_list_window.visible:
+		_bind_appraisal_window(_analyze_list_window)
 	if _image_window != null and _image_window.visible:
 		_refresh_image_window()
 
@@ -1953,6 +1962,49 @@ func _show_sound_test() -> void:
 	_sound_test_window.show_viewer()
 
 
+func _show_appraisal_window(kind: String) -> void:
+	## 鑑定リスト窓 (第147段)。アイテム用と魔法用で別々に開く。
+	var window := _detect_list_window if kind == PhiAppraisal.KIND_ITEM \
+		else _analyze_list_window
+	if window == null:
+		window = PhiAppraisalWindow.new()
+		window.theme = _dialog_theme()
+		window.transparent = true
+		window.title_font = _bold_font
+		window.title_size = _title_font_size()
+		window.setup_kind(kind)
+		add_child(window)
+		if kind == PhiAppraisal.KIND_ITEM:
+			_detect_list_window = window
+		else:
+			_analyze_list_window = window
+	window.title_size = _title_font_size()
+	_bind_appraisal_window(window)
+	window.show_viewer()
+
+
+func _bind_appraisal_window(window: PhiAppraisalWindow) -> void:
+	## 窓をアクティブなタブの鑑定リストへ結び付ける。開く直前に
+	## 取り込み中の鑑定を確定させてから読み直す。
+	var tab := _active_tab()
+	window.set_meta("bound_tab", tab)
+	if tab == null:
+		window.bind("", Callable(), Callable())
+		return
+	tab.flush_appraisal()
+	window.bind(tab.appraisal_owner_name(),
+		Callable(tab, "appraisal_entries"),
+		Callable(tab, "appraisal_remove"))
+
+
+func _on_tab_appraisal_changed(tab: PhiCharacter) -> void:
+	## 鑑定が増えた/消えたタブの窓が開いていれば更新する。
+	for window in [_detect_list_window, _analyze_list_window]:
+		if window != null and window.visible \
+				and window.get_meta("bound_tab", null) == tab:
+			window.refresh()
+
+
 func _mapset_names() -> Array[String]:
 	## チップフォルダにある <mapset>.bmp の名前の和集合。
 	var seen := {}
@@ -2125,6 +2177,10 @@ func _do_action(action_name: String) -> void:
 			_show_chip_viewer()
 		"chara-viewer":
 			_show_chara_viewer()
+		"detect-list":
+			_show_appraisal_window(PhiAppraisal.KIND_ITEM)
+		"analyze-list":
+			_show_appraisal_window(PhiAppraisal.KIND_MAGIC)
 		"unew-panel":
 			# Unew 方式のデータ取得パネル(第8段)。窓は使い回す。
 			if _unew_panel == null:

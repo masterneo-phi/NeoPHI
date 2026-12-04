@@ -537,10 +537,16 @@ var _glow_tex: Texture2D = null
 ## キャラの足元の影 (第146段)。試作 B 案の「足元の柔らかい影」
 ## だけを全キャラ (ペット含む) へ付ける。輪郭は元グラに描かれて
 ## いるため付けない。影は接地感と、淡い床での分離を助ける。
-## SHADOW_ALPHA は中心の濃さ、SHADOW_HEIGHT_RATIO は影の幅に
-## 対する高さ。濃すぎ・大きすぎにならない値にしてある。
-const SHADOW_ALPHA := 0.45
-const SHADOW_HEIGHT_RATIO := 0.30
+## SHADOW_ALPHA は中心の濃さ、SHADOW_WIDTH_RATIO は絵の幅に
+## 対する影の幅、SHADOW_HEIGHT_RATIO は影の幅に対する高さ、
+## SHADOW_DROP_RATIO は影の中心を足元から下 (手前) へずらす
+## 割合 (影の高さに対する比)。初期値は絵の下端中心・幅1.0倍・
+## 高さ比0.30 だったが、実機で「奥に寄って小さく見える」との
+## 指摘 (2026-12-04) を受けて拡大・手前寄せした。
+const SHADOW_ALPHA := 0.60
+const SHADOW_WIDTH_RATIO := 1.25
+const SHADOW_HEIGHT_RATIO := 0.40
+const SHADOW_DROP_RATIO := 0.25
 var _shadow_tex: Texture2D = null
 
 ## 地図がまだ届いていない間に地図欄へ出すタイトルロゴ。
@@ -2487,11 +2493,14 @@ func _draw_item(cell: Dictionary, col: int, row: int, z: float, dy_px: int = 0) 
 
 static func chara_shadow_rect(base_x: float, base_y: float, dw: float, dh: float) -> Rect2:
 	## 足元の影の矩形 (拡大前のマップ座標、第146段)。中心は
-	## スプライトの下端中央 (足元)。幅はスプライト幅と同じ、
+	## スプライト下端中央から影の高さの SHADOW_DROP_RATIO 分だけ
+	## 下 (手前)。幅はスプライト幅の SHADOW_WIDTH_RATIO 倍、
 	## 高さは幅の SHADOW_HEIGHT_RATIO 倍。
-	var w := dw
+	var w := dw * SHADOW_WIDTH_RATIO
 	var h := w * SHADOW_HEIGHT_RATIO
-	return Rect2(base_x + dw * 0.5 - w * 0.5, base_y + dh - h * 0.5, w, h)
+	var cx := base_x + dw * 0.5
+	var cy := base_y + dh + h * SHADOW_DROP_RATIO
+	return Rect2(cx - w * 0.5, cy - h * 0.5, w, h)
 
 
 func _draw_chara_shadow(base_x: float, base_y: float, dw: float, dh: float, z: float, po: Vector2, alpha: float) -> void:

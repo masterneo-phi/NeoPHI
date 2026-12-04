@@ -27,7 +27,7 @@ const DISPATCH_KINDS := [
 	"connect-all", "disconnect-all", "force-disconnect-all",
 	"reload-config", "reset-config", "clear-cache", "exit",
 	"priv-window", "loud-toggle", "talk-add", "shortcut-config",
-	"unew-panel", "sound-test", "chip-viewer", "chara-viewer",
+	"unew-panel", "sound-test", "chip-viewer", "chara-viewer", "detect-list", "analyze-list",
 	"say-all-tabs", "autosave-toggle", "log-save", "log-save-dir", "log-html-toggle",
 	"delete-filter-toggle", "image-window", "screenshot",
 	"scroll-toggle", "smooth-scroll-toggle", "disp-magic-toggle", "bgm-toggle", "se-toggle",

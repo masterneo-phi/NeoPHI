@@ -109,6 +109,8 @@ const ACTIONS := {
 	"SoundTest": {"caption": "サウンドテスト", "hint": "効果音とBGMを一覧から試しに鳴らす", "kind": "sound-test"},
 	"ChipViewer": {"caption": "マップチップ確認", "hint": "マップチップのシートを番号と対応文字つきで見る", "kind": "chip-viewer"},
 	"CharaViewer": {"caption": "キャラグラ確認", "hint": "キャラグラのシートと歩行アニメーションを見る", "kind": "chara-viewer"},
+	"DetectList": {"caption": "アイテム鑑定リスト", "hint": "鑑定したアイテムの結果を一覧する", "kind": "detect-list"},
+	"AnalyzeList": {"caption": "魔法鑑定リスト", "hint": "鑑定した魔法の結果を一覧する", "kind": "analyze-list"},
 	# タブとログまわり(第4段)。「新しいタブ」「タブを閉じる」は
 	# タブの×・新規接続・キャラデータ読み込みで代替できるため、
 	# 2026-11-16 のユーザーの指示で仕様から削除した。
@@ -149,11 +151,11 @@ const MENUS := [
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
 	{"name": "表示", "items": ["M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
-	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
+	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
 ]
 
 ## ツールバーに並べるアクション。"-" は区切り。
-const TOOLBAR := ["Open", "Close", "-", "Equip", "Unequip", "Read", "Write", "Erase", "Get", "Put", "Use", "-", "Spells", "Hit", "Check", "NewPrivWindow", "Loud", "-", "Cast", "M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "-", "SSMap", "-", "PlayBGM", "LogAutoSave", "LayoutToAllTabs", "-", "Level", "SetCG", "SendMail", "ReadMail", "DelMail", "ActionSay", "FakeAction"]
+const TOOLBAR := ["Open", "Close", "-", "Equip", "Unequip", "Read", "Write", "Erase", "Get", "Put", "Use", "-", "Spells", "Hit", "Check", "NewPrivWindow", "Loud", "-", "Cast", "M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "-", "SSMap", "-", "PlayBGM", "LogAutoSave", "LayoutToAllTabs", "-", "Level", "SetCG", "SendMail", "ReadMail", "DelMail", "ActionSay", "FakeAction", "DetectList", "AnalyzeList"]
 
 
 ## メニュー項目の右端に表示するショートカット（アクセラレータ）。

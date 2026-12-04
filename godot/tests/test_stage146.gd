@@ -149,13 +149,13 @@ func _run() -> void:
 
 	# --- (3) 足元の影 ---
 	var r1 := MapView.chara_shadow_rect(100.0, 200.0, 32.0, 32.0)
-	check(absf(r1.size.x - 32.0) < 0.001 and absf(r1.size.y - 9.6) < 0.001,
+	check(absf(r1.size.x - 40.0) < 0.001 and absf(r1.size.y - 16.0) < 0.001,
 		"shadow size for normal chara (got %v)" % r1.size)
-	check(absf(r1.get_center().x - 116.0) < 0.001 and absf(r1.get_center().y - 232.0) < 0.001,
+	check(absf(r1.get_center().x - 116.0) < 0.001 and absf(r1.get_center().y - 236.0) < 0.001,
 		"shadow centered on feet (got %v)" % r1.get_center())
 	var r2 := MapView.chara_shadow_rect(0.0, 0.0, 64.0, 64.0)
-	check(absf(r2.size.x - 64.0) < 0.001 and absf(r2.size.y - 19.2) < 0.001
-		and absf(r2.get_center().y - 64.0) < 0.001,
+	check(absf(r2.size.x - 80.0) < 0.001 and absf(r2.size.y - 32.0) < 0.001
+		and absf(r2.get_center().y - 72.0) < 0.001,
 		"shadow scales for big chara (got %v)" % r2)
 	var t1: Texture2D = mv.call("_shadow_texture")
 	var t2: Texture2D = mv.call("_shadow_texture")
