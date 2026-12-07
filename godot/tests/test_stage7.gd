@@ -138,10 +138,12 @@ func _test_split_ip_port() -> void:
 	var c := PhiCharacters.split_ip_port("10.0.0.1:abc")
 	_check_eq(bool(c["ok"]), true, "split bad port still ok")
 	_check_eq(int(c["port"]), 20017, "split bad port default")
-	_check_eq(bool(PhiCharacters.split_ip_port("localhost")["ok"]), false, "split hostname ng")
+	# ドメイン名は NeoPHI の拡張で受け付ける (第148段)。
+	_check_eq(bool(PhiCharacters.split_ip_port("localhost")["ok"]), true, "split hostname ok (domain)")
+	_check_eq(str(PhiCharacters.split_ip_port("localhost")["ip"]), "localhost", "split hostname value")
 	_check_eq(bool(PhiCharacters.split_ip_port("1.2.3")["ok"]), false, "split short ip ng")
 	_check_eq(bool(PhiCharacters.split_ip_port("")["ok"]), false, "split empty ng")
-	_check(str(PhiCharacters.split_ip_port("localhost")["error"]).contains("IP アドレスが不正です"), "split error message")
+	_check(str(PhiCharacters.split_ip_port("1.2.3")["error"]).contains("IP アドレスが不正です"), "split error message")
 
 
 func _test_display_name() -> void:
@@ -201,6 +203,27 @@ func _test_phirc() -> void:
 	_check(PhiCharacters.parse_phirc_text("\n192.0.2.2:9000\n").is_empty(), "phirc empty id ng")
 	_check(PhiCharacters.parse_phirc_text("XYZ\n192.0.2.2\n").is_empty(), "phirc no port ng")
 	_check(PhiCharacters.parse_phirc_text("XYZ\n192.0.2.2:abc\n").is_empty(), "phirc bad port ng")
+	# 3行目 (第2アドレス = Philly の帰還先) の読み。
+	var with_sub := PhiCharacters.parse_phirc_text("XYZ\n192.0.2.2:9000\n192.0.2.9 9010\n")
+	_check_eq(str(with_sub.get("sub_host", "")), "192.0.2.9", "phirc sub host")
+	_check_eq(int(with_sub.get("sub_port", 0)), 9010, "phirc sub port")
+	_check_eq(str(PhiCharacters.parse_phirc_text("XYZ\n192.0.2.2:9000\n").get("sub_host", "x")), "", "phirc no sub")
+	# 第2アドレスの往復と、指定なし書き換えでの保持 (別ルートで走査件数に影響させない)。
+	var root_sub := _work + "/phirc_sub"
+	DirAccess.make_dir_recursive_absolute(root_sub)
+	_check(PhiCharacters.write_phirc(root_sub, "01_Sub", "ID5555", "192.0.2.5", 20022, "192.0.2.9", 9010), "phirc write with sub")
+	var sub_parsed := PhiCharacters.parse_phirc_text(Cp932.decode(FileAccess.get_file_as_bytes(root_sub + "/01_Sub.chara/.phirc")))
+	_check_eq(str(sub_parsed.get("sub_host", "")), "192.0.2.9", "phirc sub roundtrip host")
+	_check_eq(int(sub_parsed.get("sub_port", 0)), 9010, "phirc sub roundtrip port")
+	_check(PhiCharacters.write_phirc(root_sub, "01_Sub", "ID5555", "192.0.2.6", 20023), "phirc rewrite write")
+	var kept := PhiCharacters.parse_phirc_text(Cp932.decode(FileAccess.get_file_as_bytes(root_sub + "/01_Sub.chara/.phirc")))
+	_check_eq(str(kept.get("host", "")), "192.0.2.6", "phirc rewrite host")
+	_check_eq(str(kept.get("sub_host", "")), "192.0.2.9", "phirc rewrite keeps sub")
+	_check_eq(int(kept.get("sub_port", 0)), 9010, "phirc rewrite keeps sub port")
+	var sub_scanned := PhiCharacters.scan_root(root_sub)
+	_check_eq(sub_scanned.size(), 1, "phirc sub scan count")
+	if sub_scanned.size() == 1:
+		_check_eq(str(sub_scanned[0].get("sub_host", "")), "192.0.2.9", "phirc scan sub host")
 	# 走査: 有効なものだけ、大小文字不問、表示名順。
 	PhiCharacters.write_phirc(root, "02_Mage", "ID2222", "192.0.2.2", 20017)
 	DirAccess.make_dir_recursive_absolute(root + "/03_Broken.chara")

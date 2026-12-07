@@ -2874,7 +2874,10 @@ func _on_transfer_completed() -> void:
 	transfer_followed.emit(old_host, old_port)
 
 
-func connect_to(p_host: String, p_port: int, p_char_id: String) -> void:
+func connect_to(p_host: String, p_port: int, p_char_id: String, p_connect_host: String = "") -> void:
+	## p_connect_host はソケットを開く先の上書き (ドメイン接続用)。
+	## タブの接続先表記 (host) は `.phirc` の IP のままにし、実際の
+	## 接続だけドメインで開く。
 	## 地図の大きさ・様式・魔法表示は、呼ぶ側(_connect_tab)が
 	## セッションに付けてある。
 	if _register != null:
@@ -2896,8 +2899,9 @@ func connect_to(p_host: String, p_port: int, p_char_id: String) -> void:
 	_bigmap_attempts = 0
 	_bigmap_upgrade_pending = false
 	_bigmap_open_seen = false
-	log_message("system", "%s:%d に接続します..." % [host, port])
-	session.connect_to(host, port, p_char_id)
+	var effective_host := p_connect_host if not p_connect_host.is_empty() else host
+	log_message("system", "%s:%d に接続します..." % [effective_host, port])
+	session.connect_to(effective_host, port, p_char_id)
 	title_changed.emit(tab_title())
 
 

@@ -13,7 +13,7 @@ const DEFAULT_PORT := 20017
 ## アドレス指定の世界の名前(PhillyNewCharacter と同じ)。
 const ADDRESS_INPUT_NAME := "指定したアドレスの世界に登録"
 ## アドレス指定の世界の説明(PhillyNewCharacter と同じ)。
-const ADDRESS_INPUT_COMMENT := "指定したアドレスの世界に登録します。\nアドレス欄に「IPアドレス:ポート番号」という形式で登録世界を指定します。"
+const ADDRESS_INPUT_COMMENT := "指定したアドレスの世界に登録します。\nアドレス欄に「アドレス:ポート番号」という形式で登録世界を指定します。アドレスにはドメイン名も使えます。"
 
 
 static func parse(text: String) -> Array:

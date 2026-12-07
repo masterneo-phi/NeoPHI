@@ -5,7 +5,12 @@ extends RefCounted
 ## キャラクターは Philly ルート直下の `<表示名>.chara/` フォルダに置き、
 ## 中の `.phirc` が ID ファイル。`.phirc` は cp932 テキストで、
 ## 1行目=ID、2行目=`IP:ポート`(読み取りは `:`/空白/タブ区切り両対応、
-## WPHI の read_philly 準拠)。
+## WPHI の read_philly 準拠)。3行目は第2アドレスで、Philly が世界移動の
+## 時に移動元を退避する帰還先 (ChangeServer で第1アドレスを複写)。
+## Philly は保存のたびに常時3行書くので、NeoPHI の書き換えでも
+## 3行目を落とさないこと。ドメイン名は `.phirc` に書かず、同じ
+## フォルダの NeoPHI 専用ファイル `.phidomain` に分けて持つ
+## (`.phirc` の2行目は常に IP。詳細はドメイン記録の節)。
 ##
 ## 表示名は `NN_<名前>`(NN は 01〜99 の空き番号)。管理上限は
 ## Philly の MAX_CHARACTER_COUNT = 32。
@@ -93,6 +98,8 @@ static func split_ip_port(input: String) -> Dictionary:
 	## PhillyNewCharacter の SplitIpPort。`IP:ポート` を分ける。
 	## `:` が無ければポートは 20017、ポートが数値でなければ 20017。
 	## IP はドット4桁形式でなければ不正。
+	## NeoPHI の拡張: ドメイン名も受け付ける (PhillyNewCharacter は
+	## IP のみ)。ドメインの時は ip キーにドメインがそのまま入る。
 	## `{ok: bool, ip: String, port: int, error: 警告文}` を返す。
 	var ip := input
 	var port := DEFAULT_PORT
@@ -104,9 +111,35 @@ static func split_ip_port(input: String) -> Dictionary:
 			port = int(port_text)
 	var re := RegEx.new()
 	re.compile("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
-	if re.search(ip) == null:
-		return {"ok": false, "ip": ip, "port": port, "error": "IP アドレスが不正です。"}
-	return {"ok": true, "ip": ip, "port": port, "error": ""}
+	if re.search(ip) != null:
+		return {"ok": true, "ip": ip, "port": port, "error": ""}
+	if is_valid_domain(ip):
+		return {"ok": true, "ip": ip, "port": port, "error": ""}
+	return {"ok": false, "ip": ip, "port": port, "error": "IP アドレスが不正です。"}
+
+
+static func is_valid_domain(host: String) -> bool:
+	## ドメイン名として受け付けられる形か。半角英数と `-` と `.` のみ、
+	## 先頭と末尾は英数、空ラベル不可。全ラベルが数字だけのものは
+	## ドメインでなく IP の書き損ないとして扱う (`1.2.3` 等)。
+	if host.is_empty() or host.length() > 253:
+		return false
+	if not is_single_byte_only(host):
+		return false
+	var has_letter := false
+	for label in host.split("."):
+		if label.is_empty() or label.length() > 63:
+			return false
+		if label.begins_with("-") or label.ends_with("-"):
+			return false
+		for i in label.length():
+			var c := label.unicode_at(i)
+			var ok := (c >= 0x30 and c <= 0x39) or (c >= 0x41 and c <= 0x5A) or (c >= 0x61 and c <= 0x7A) or c == 0x2D
+			if not ok:
+				return false
+			if (c >= 0x41 and c <= 0x5A) or (c >= 0x61 and c <= 0x7A):
+				has_letter = true
+	return has_letter
 
 # -- 表示名 ------------------------------------------------------------------
 
@@ -162,32 +195,28 @@ static func make_display_name(p_name: String, entries: Array, root: String) -> D
 
 # -- .phirc の読み書き ---------------------------------------------------------
 
-static func phirc_text(id: String, host: String, port: int) -> String:
-	## `.phirc` の中身。1行目=ID、2行目=`IP:ポート`。
-	return "%s\r\n%s:%d\r\n" % [id, host, port]
+static func phirc_text(id: String, host: String, port: int, sub_host: String = "", sub_port: int = 0) -> String:
+	## `.phirc` の中身。1行目=ID、2行目=`IP:ポート`、3行目=第2アドレス
+	## (あれば `IP:ポート`)。
+	var text := "%s\r\n%s:%d\r\n" % [id, host, port]
+	if not sub_host.is_empty():
+		text += "%s:%d\r\n" % [sub_host, sub_port if sub_port > 0 else DEFAULT_PORT]
+	return text
 
 
-static func parse_phirc_text(text: String) -> Dictionary:
-	## `.phirc` の中身を読む。読めなければ空の辞書。
-	## 2行目は最初の `:`/空白/タブで割り、ポート側の先行区切りは落とす
-	## (WPHI read_philly / Philly IpPort.SplitSet 準拠)。
-	var lines := text.split("\n")
-	if lines.size() < 2:
-		return {}
-	var id := lines[0].strip_edges()
-	if id.is_empty():
-		return {}
-	var line2 := lines[1].strip_edges()
+static func _ip_port_parts(line: String) -> Array:
+	## `IP:ポート` 行を [ホスト, ポート文字列] に割る。最初の `:`/空白/
+	## タブで割り、ポート側の先行区切りは落とす (WPHI read_philly /
+	## Philly IpPort.SplitSet 準拠)。区切りが無ければ空の配列。
 	var cut := -1
-	for i in line2.length():
-		var c := line2.unicode_at(i)
+	for i in line.length():
+		var c := line.unicode_at(i)
 		if c == 0x3A or c == 0x20 or c == 0x09:
 			cut = i
 			break
 	if cut < 0:
-		return {}
-	var host := line2.substr(0, cut)
-	var rest := line2.substr(cut)
+		return []
+	var rest := line.substr(cut)
 	var j := 0
 	while j < rest.length():
 		var c2 := rest.unicode_at(j)
@@ -195,10 +224,36 @@ static func parse_phirc_text(text: String) -> Dictionary:
 			j += 1
 		else:
 			break
-	var port_text := rest.substr(j).strip_edges()
-	if not port_text.is_valid_int():
+	return [line.substr(0, cut), rest.substr(j).strip_edges()]
+
+
+static func parse_phirc_text(text: String) -> Dictionary:
+	## `.phirc` の中身を読む。読めなければ空の辞書。
+	## 3行目 (第2アドレス) があれば sub_host/sub_port に入れる。第2
+	## アドレスは Philly の帰還先で、ポートが読めない・無い場合は
+	## Philly の SplitSet と同じく既定ポートにする。
+	var lines := text.split("\n")
+	if lines.size() < 2:
 		return {}
-	return {"id": id, "host": host, "port": int(port_text)}
+	var id := lines[0].strip_edges()
+	if id.is_empty():
+		return {}
+	var parts := _ip_port_parts(lines[1].strip_edges())
+	if parts.size() < 2 or not str(parts[1]).is_valid_int():
+		return {}
+	var out := {"id": id, "host": str(parts[0]), "port": int(str(parts[1])),
+		"sub_host": "", "sub_port": 0}
+	if lines.size() >= 3:
+		var line3 := lines[2].strip_edges()
+		if not line3.is_empty():
+			var sub_parts := _ip_port_parts(line3)
+			if sub_parts.size() < 2:
+				out["sub_host"] = line3
+				out["sub_port"] = DEFAULT_PORT
+			else:
+				out["sub_host"] = str(sub_parts[0])
+				out["sub_port"] = int(str(sub_parts[1])) if str(sub_parts[1]).is_valid_int() else DEFAULT_PORT
+	return out
 
 
 static func scan_root(root: String) -> Array:
@@ -231,6 +286,8 @@ static func scan_root(root: String) -> Array:
 			"id": str(parsed["id"]),
 			"host": str(parsed["host"]),
 			"port": int(parsed["port"]),
+			"sub_host": str(parsed.get("sub_host", "")),
+			"sub_port": int(parsed.get("sub_port", 0)),
 			"root": root,
 		})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return str(a["display_name"]) < str(b["display_name"]))
@@ -285,7 +342,18 @@ static func import_from(src_root: String, dest_root: String, existing_entries: A
 		if existing.has(key):
 			skipped += 1
 			continue
-		if write_phirc(dest_root, display, str(entry["id"]), str(entry["host"]), int(entry["port"])):
+		if write_phirc(dest_root, display, str(entry["id"]), str(entry["host"]), int(entry["port"]), str(entry.get("sub_host", "")), int(entry.get("sub_port", 0))):
+			# ドメイン記録も、ペアが対応する行と一致する枠だけ引き継ぐ。
+			var rec := read_domain_record(str(entry["root"]), str(entry["display_name"]))
+			if not rec.is_empty():
+				var d := ""
+				if str(rec["domain"]) != "" and str(rec["host"]) == str(entry["host"]) and int(rec["port"]) == int(entry["port"]):
+					d = str(rec["domain"])
+				var sd := ""
+				if str(rec["sub_domain"]) != "" and str(rec["sub_host"]) == str(entry.get("sub_host", "")) and int(rec["sub_port"]) == int(entry.get("sub_port", 0)):
+					sd = str(rec["sub_domain"])
+				if d != "" or sd != "":
+					write_domain_record(dest_root, display, d, str(entry["host"]), int(entry["port"]), sd, str(entry.get("sub_host", "")), int(entry.get("sub_port", 0)))
 			imported += 1
 			existing[key] = true
 		else:
@@ -293,14 +361,237 @@ static func import_from(src_root: String, dest_root: String, existing_entries: A
 	return {"found": found.size(), "imported": imported, "skipped": skipped}
 
 
-static func write_phirc(root: String, display_name: String, id: String, host: String, port: int) -> bool:
+static func write_phirc(root: String, display_name: String, id: String, host: String, port: int, sub_host: String = "", sub_port: int = 0, domain: String = "") -> bool:
 	## `<ルート>/<表示名>.chara/.phirc` を書く。フォルダは作る。
+	## 第2アドレス (3行目) が指定されず、既存ファイルに第2アドレスが
+	## あれば保持する。Philly は保存のたびに常時3行書き、3行目は世界
+	## 移動の帰還先なので、NeoPHI の書き換えで落とすと Philly 側の
+	## 帰還が壊れる。世界移動の追随書き換えでは呼び出し側が移動元を
+	## 第2アドレスとして明示する (Philly ChangeServer と同じ)。
+	## 主アドレスがドメイン名 (domain 引数、または host 自体がドメイン)
+	## の時は、解決した IP を2行目に書き、ドメインは専用ファイルに
+	## 記録する (ドメイン非対応クライアントでも IP で接続できる)。
+	## ドメイン記録は主・副の2枠を `.phirc` の各行とペアで付け替える
+	## (_sync_domain_record)。ドメインの無い世界は枠が空のままで、
+	## 記録ファイル自体が付かない (従来どおり IP だけの扱い)。
 	var dir_path := root.path_join(display_name + ID_FOLDER_EXT)
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path)) != OK:
 		return false
-	var file := FileAccess.open(dir_path.path_join(ID_FILE), FileAccess.WRITE)
+	var line2_host := host
+	var record_domain := domain
+	if record_domain.is_empty() and not is_ip_literal(host):
+		record_domain = host
+	if not record_domain.is_empty():
+		var resolved := resolve_domain(record_domain)
+		line2_host = resolved if not resolved.is_empty() else record_domain
+	var file_path := dir_path.path_join(ID_FILE)
+	if sub_host.is_empty() and FileAccess.file_exists(file_path):
+		var old_data := FileAccess.get_file_as_bytes(file_path)
+		if not old_data.is_empty():
+			var old := parse_phirc_text(Cp932.decode(old_data))
+			if not old.is_empty():
+				sub_host = str(old.get("sub_host", ""))
+				sub_port = int(old.get("sub_port", 0))
+	var file := FileAccess.open(file_path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(Cp932.encode(phirc_text(id, host, port)))
+	file.store_buffer(Cp932.encode(phirc_text(id, line2_host, port, sub_host, sub_port)))
+	file.close()
+	_sync_domain_record(root, display_name, record_domain, line2_host, port, sub_host, sub_port)
+	return true
+
+
+# -- ドメイン記録 --------------------------------------------------------------
+## ドメイン名の記録 (NeoPHI 専用ファイル `.phidomain`)。
+##
+## `.phirc` の2行目は常に IP で書く (ドメイン非対応のクライアントが
+## 読んでも IP で接続できるように) ため、ドメイン自体はキャラ
+## フォルダの `.phidomain` に分けて持つ。旧クライアントは知らない
+## ファイルを無視するので互換は壊れない。
+## 記録は `.phirc` の2行に対応する主の枠と、3行目 (第2アドレス)
+## に対応する副の枠の2枠持ちで、各枠は (ドメイン, ペア `IP:ポート`)。
+## ファイル内の表記はラベル形式 (`Domain=` / `Pair=` / `SubDomain=` /
+## `SubPair=`) で、ドメインの無い世界 (IP だけの世界) の枠は行自体を
+## 書かない。「ドメインが無い」は行の欠落で表すので、空行で場所を
+## 埋めるような紛らわしい形にはならない。両枠とも無ければファイル
+## 自体を持たない。知らないラベルは読み飛ばす。
+## 使う時はペアが現在の `.phirc` の対応する行と一致することを
+## 確認する。他クライアントで世界移動されると `.phirc` が書き換わり
+## ペアがずれるので、古いドメインは自動で無効になる。ずれ方に
+## よっては主の枠が副の行と一致することがあり、その時は副の枠へ
+## 付け替える (他クライアントの世界移動で主が副へ退避した形)。
+
+## ドメイン記録ファイル名 (NeoPHI 専用)。
+const DOMAIN_FILE := ".phidomain"
+
+
+static func is_ip_literal(host: String) -> bool:
+	## ドット4分割の IPv4 リテラルか。`:` を含む表記 (IPv6) も
+	## リテラルとして名前解決に回さない。
+	if host.contains(":"):
+		return true
+	var parts := host.split(".")
+	if parts.size() != 4:
+		return false
+	for part in parts:
+		if part.is_empty() or not part.is_valid_int():
+			return false
+		var n := int(part)
+		if n < 0 or n > 255:
+			return false
+	return true
+
+
+static func resolve_domain(host: String) -> String:
+	## ドメイン名を IPv4 に解決する。IP リテラル・解決失敗は ""。
+	if host.is_empty() or is_ip_literal(host):
+		return ""
+	var resolved := IP.resolve_hostname(host, IP.TYPE_IPV4)
+	return resolved if is_ip_literal(resolved) else ""
+
+
+static func read_domain_record(root: String, display_name: String) -> Dictionary:
+	## `.phidomain` を読む。無ければ・両枠とも読めなければ空の辞書。
+	## `{domain, host, port, sub_domain, sub_host, sub_port}`。
+	## ラベル形式で、書かれていないラベルは「ドメイン無し」。
+	var path := root.path_join(display_name + ID_FOLDER_EXT).path_join(DOMAIN_FILE)
+	if not FileAccess.file_exists(path):
+		return {}
+	var data := FileAccess.get_file_as_bytes(path)
+	if data.is_empty():
+		return {}
+	var values := {}
+	for raw in Cp932.decode(data).split("\n"):
+		var line := raw.strip_edges()
+		var eq := line.find("=")
+		if eq <= 0:
+			continue
+		values[line.substr(0, eq).strip_edges()] = line.substr(eq + 1).strip_edges()
+	var out := {"domain": "", "host": "", "port": 0,
+		"sub_domain": "", "sub_host": "", "sub_port": 0}
+	var domain := str(values.get("Domain", ""))
+	var parts := _ip_port_parts(str(values.get("Pair", "")))
+	if not domain.is_empty() and parts.size() >= 2 and str(parts[1]).is_valid_int():
+		out["domain"] = domain
+		out["host"] = str(parts[0])
+		out["port"] = int(str(parts[1]))
+	var sub_domain := str(values.get("SubDomain", ""))
+	var sub_parts := _ip_port_parts(str(values.get("SubPair", "")))
+	if not sub_domain.is_empty() and sub_parts.size() >= 2 and str(sub_parts[1]).is_valid_int():
+		out["sub_domain"] = sub_domain
+		out["sub_host"] = str(sub_parts[0])
+		out["sub_port"] = int(str(sub_parts[1]))
+	if out["domain"] == "" and out["sub_domain"] == "":
+		return {}
+	return out
+
+
+static func write_domain_record(root: String, display_name: String, domain: String, pair_host: String, pair_port: int, sub_domain: String = "", sub_pair_host: String = "", sub_pair_port: int = 0) -> bool:
+	## `.phidomain` を書く。フォルダは作る。ドメインの無い枠の
+	## ラベルは書かない。
+	var dir_path := root.path_join(display_name + ID_FOLDER_EXT)
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path)) != OK:
+		return false
+	var file := FileAccess.open(dir_path.path_join(DOMAIN_FILE), FileAccess.WRITE)
+	if file == null:
+		return false
+	var text := ""
+	if not domain.is_empty():
+		text += "Domain=%s\r\nPair=%s:%d\r\n" % [domain, pair_host, pair_port]
+	if not sub_domain.is_empty():
+		text += "SubDomain=%s\r\nSubPair=%s:%d\r\n" % [sub_domain, sub_pair_host, sub_pair_port]
+	file.store_buffer(Cp932.encode(text))
 	file.close()
 	return true
+
+
+static func clear_domain_record(root: String, display_name: String) -> void:
+	## `.phidomain` があれば消す。
+	var path := root.path_join(display_name + ID_FOLDER_EXT).path_join(DOMAIN_FILE)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+static func domain_for_entry(entry: Dictionary) -> String:
+	## 登録キャラの主アドレスに対応するドメイン。主の枠のペアが
+	## 現在の主アドレスと一致する時だけ返す。ペアが第2アドレスと
+	## 一致する時は、他クライアントの世界移動で主が副へ退避した形
+	## なので、枠を副へ付け替えて主には使わない。どちらとも合わない
+	## 枠は古い記録として落とす。
+	var root := str(entry.get("root", ""))
+	var display := str(entry.get("display_name", ""))
+	var rec := read_domain_record(root, display)
+	if rec.is_empty():
+		return ""
+	var host := str(entry.get("host", ""))
+	var port := int(entry.get("port", 0))
+	var sub_host := str(entry.get("sub_host", ""))
+	var sub_port := int(entry.get("sub_port", 0))
+	var domain := str(rec["domain"])
+	if not domain.is_empty() and str(rec["host"]) == host and int(rec["port"]) == port:
+		return domain
+	# 主の枠が現在の第2アドレスと一致するなら副へ付け替える。
+	var new_sub := ""
+	if not domain.is_empty() and not sub_host.is_empty() \
+			and str(rec["host"]) == sub_host and int(rec["port"]) == sub_port:
+		new_sub = domain
+	elif str(rec["sub_domain"]) != "" and str(rec["sub_host"]) == sub_host and int(rec["sub_port"]) == sub_port:
+		new_sub = str(rec["sub_domain"])
+	if new_sub == "":
+		clear_domain_record(root, display)
+	else:
+		write_domain_record(root, display, "", "", 0, new_sub, sub_host, sub_port)
+	return ""
+
+
+static func domain_for_sub(entry: Dictionary) -> String:
+	## 登録キャラの第2アドレス (帰還先) に対応するドメイン。副の枠の
+	## ペアが現在の第2アドレスと一致する時だけ返す。主の枠が第2
+	## アドレスと一致する時は付け替えた上で返す。
+	var root := str(entry.get("root", ""))
+	var display := str(entry.get("display_name", ""))
+	var sub_host := str(entry.get("sub_host", ""))
+	if sub_host.is_empty():
+		return ""
+	var rec := read_domain_record(root, display)
+	if rec.is_empty():
+		return ""
+	var sub_port := int(entry.get("sub_port", 0))
+	if str(rec["sub_domain"]) != "" and str(rec["sub_host"]) == sub_host and int(rec["sub_port"]) == sub_port:
+		return str(rec["sub_domain"])
+	if str(rec["domain"]) != "" and str(rec["host"]) == sub_host and int(rec["port"]) == sub_port:
+		var domain := str(rec["domain"])
+		write_domain_record(root, display, "", "", 0, domain, sub_host, sub_port)
+		return domain
+	return ""
+
+
+static func _sync_domain_record(root: String, display_name: String, explicit_domain: String, line2_host: String, port: int, sub_host: String, sub_port: int) -> void:
+	## `.phirc` を書いた後のドメイン記録の付け替え。新しい主・副の
+	## アドレスに対して、使えるドメインを枠ごとに決める。
+	## 主の枠: 明示ドメイン (今回の書き換えがドメイン由来) を最優先し、
+	## 次に旧記録でペアが新しい主と一致する枠 (主→主、副→主の繰り上げ)。
+	## 副の枠: 旧記録でペアが新しい副と一致する枠 (主→副の退避、
+	## 副→副の保持)。ドメインの無い世界の枠は空になり、両枠とも
+	## 空なら記録ファイル自体を消す。
+	var old := read_domain_record(root, display_name)
+	var new_domain := explicit_domain
+	if new_domain.is_empty() and not old.is_empty():
+		if str(old["domain"]) != "" and str(old["host"]) == line2_host and int(old["port"]) == port:
+			new_domain = str(old["domain"])
+		elif str(old["sub_domain"]) != "" and str(old["sub_host"]) == line2_host and int(old["sub_port"]) == port:
+			new_domain = str(old["sub_domain"])
+	var new_sub := ""
+	if not sub_host.is_empty() and not old.is_empty():
+		# 旧主のドメインが新しい主の枠に収まっている時は、副へは回さない。
+		var main_taken := str(old["domain"]) != "" and str(old["domain"]) == new_domain \
+			and str(old["host"]) == line2_host and int(old["port"]) == port
+		if str(old["domain"]) != "" and not main_taken \
+				and str(old["host"]) == sub_host and int(old["port"]) == sub_port:
+			new_sub = str(old["domain"])
+		elif str(old["sub_domain"]) != "" and str(old["sub_host"]) == sub_host and int(old["sub_port"]) == sub_port:
+			new_sub = str(old["sub_domain"])
+	if new_domain.is_empty() and new_sub.is_empty():
+		clear_domain_record(root, display_name)
+	else:
+		write_domain_record(root, display_name, new_domain, line2_host, port, new_sub, sub_host, sub_port)

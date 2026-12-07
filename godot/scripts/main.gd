@@ -633,7 +633,7 @@ func _on_tab_transfer_followed(old_host: String, old_port: int, tab: PhiCharacte
 		if str(entry["id"]) == char_id and str(entry["host"]) == old_host \
 				and int(entry["port"]) == old_port:
 			PhiCharacters.write_phirc(str(entry["root"]), str(entry["display_name"]),
-				char_id, tab.host, tab.port)
+				char_id, tab.host, tab.port, old_host, old_port)
 
 
 func _registered_entry_for_id(host: String, port: int, char_id: String) -> Dictionary:
@@ -1236,7 +1236,31 @@ func _connect_tab(tab: PhiCharacter, host: String, port: int, char_id: String, u
 			tab.session.map_size = 57 if _startup_map_size == 121 else _startup_map_size
 		if not _startup_map_style.is_empty():
 			tab.session.map_style = _startup_map_style
-	tab.connect_to(host, port, char_id)
+	# ドメイン対応: 登録キャラにドメイン記録があれば、ソケットは
+	# ドメインで開く (タブの接続先表記は `.phirc` の IP のまま)。
+	# 接続先がドメインで入力された場合は、解決した IP で登録を探し、
+	# そのドメインを記録し直す。解決結果が前回と変わっていたら
+	# `.phirc` の IP も更新する (ドメイン非対応クライアントにも
+	# 新しい IP が行き渡るように)。
+	var connect_host := ""
+	var entry := _registered_entry_for_id(host, port, char_id)
+	if entry.is_empty():
+		var resolved0 := PhiCharacters.resolve_domain(host)
+		if not resolved0.is_empty():
+			entry = _registered_entry_for_id(resolved0, port, char_id)
+			if not entry.is_empty():
+				PhiCharacters.write_phirc(str(entry["root"]), str(entry["display_name"]), char_id, resolved0, port, "", 0, host)
+				connect_host = host
+				host = resolved0
+	if not entry.is_empty():
+		var domain := PhiCharacters.domain_for_entry(entry)
+		if not domain.is_empty():
+			connect_host = domain
+			var resolved := PhiCharacters.resolve_domain(domain)
+			if not resolved.is_empty() and resolved != host:
+				PhiCharacters.write_phirc(str(entry["root"]), str(entry["display_name"]), char_id, resolved, port, "", 0, domain)
+				host = resolved
+	tab.connect_to(host, port, char_id, connect_host)
 	# 登録ファイルの無いキャラ (手入力の ID など) は、接続に
 	# 成功した時点で一覧へ登録する対象にしておく (第134段)。
 	# 登録済みのキャラは対象にしない (既存の登録を尊重する)。
@@ -3211,7 +3235,7 @@ func _on_connect_confirmed() -> void:
 
 const REGISTER_HELP_NAME := "ゲーム内のキャラクターの名前です。\n使える文字は半角英数のみ、文字数は2～31文字です。\nPHIでは他の人の名前と重複することがあります。\n重複を必要以上に恐れる必要はありません。\n他のプレイヤーの名前には、英語、造語、ローマ字など様々な物があります。\n名前は一度作成したら変更することはできません。"
 const REGISTER_HELP_MAIL := "メールアドレスの入力は必要ありません。\n入力しておくと、キャラクターのIDを紛失してしまった場合の本人確認に有効です。\nメールアドレスは一般のプレイヤーには公開されません。\nメールアドレスは後から変更することも可能です。"
-const REGISTER_HELP_ADDRESS := "世界のIPアドレス、ポート番号を入力します。\n入力形式は「IPアドレス:ポート番号」です。"
+const REGISTER_HELP_ADDRESS := "世界のアドレス、ポート番号を入力します。\n入力形式は「アドレス:ポート番号」です。アドレスにはIPアドレスのほかドメイン名も使えます。"
 
 
 func _build_register_dialog() -> void:
