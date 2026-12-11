@@ -21,6 +21,11 @@ enum Status { NOT_DOWNLOADED, UP_TO_DATE, UPDATE_AVAILABLE }
 const RECORD_PATH := "user://downloaded.json"
 ## ダウンロード上限(WPHI と同じ 30MB)。
 const MAX_BYTES := 30 * 1024 * 1024
+## サーバー側 unew.ini の取得先(第149段)。Philly と同じく
+## 起動時と取得パネル表示時に取りに行き、ローカルを上書きする。
+const UNEW_URL := "https://www.tofup.net/unew.ini"
+## unew.ini 自体のサイズ上限(実物は数KB。異常応答を弾く)。
+const INI_MAX_BYTES := 1024 * 1024
 
 
 # -- INI の読解 -----------------------------------------------------------------
@@ -184,3 +189,73 @@ static func mark_downloaded(record: Dictionary, item: Dictionary) -> void:
 	var key := url_file_name(str(item.get("url", "")))
 	if not key.is_empty():
 		record[key] = str(item.get("date", ""))
+
+
+# -- サーバー取得した unew.ini の検証・保存・更新検出(第149段) -------------------
+
+## 取得したバイト列が unew.ini として使えるか。空・大きすぎる・
+## [Schedule セクションが無い・URL と Date を持つ項目が1つも
+## 読めないものは弾く(HTML のエラーページ等でローカルを
+## 上書きしないため)。CP932 のまま判定し、変換はしない。
+static func is_valid_ini_bytes(body: PackedByteArray) -> bool:
+	if body.is_empty() or body.size() > INI_MAX_BYTES:
+		return false
+	var text := SkinFiles.decode_text_file(body)
+	if not text.contains("[Schedule"):
+		return false
+	for item_var in parse_items(text):
+		var item: Dictionary = item_var
+		if not str(item.get("url", "")).is_empty() and not str(item.get("date", "")).is_empty():
+			return true
+	return false
+
+
+## 項目一覧から「新しい版があります」のものだけを返す。
+## 未取得は更新として数えない(初回起動で全部を通知しない)。
+static func update_items(items: Array, record: Dictionary) -> Array:
+	var updates: Array = []
+	for item_var in items:
+		var item: Dictionary = item_var
+		if status_of(item, record) == Status.UPDATE_AVAILABLE:
+			updates.append(item)
+	return updates
+
+
+## 取得した unew.ini をローカルへ保存する。保存先は既存の
+## unew.ini が見つかった場所、無ければ最初のルート配下の
+## Config/unew.ini。バイト列はそのまま書く(CP932 保持)。
+## {ok: bool, path: String, error: String} を返す。
+static func save_ini_bytes(body: PackedByteArray, roots: Array) -> Dictionary:
+	if not is_valid_ini_bytes(body):
+		return {"ok": false, "path": "", "error": "unew.ini として読めない内容です"}
+	var path := find_unew_file(roots)
+	if path.is_empty():
+		for root_var in roots:
+			var root := str(root_var)
+			if not root.is_empty():
+				path = root.path_join("Config/unew.ini")
+				break
+	if path.is_empty():
+		return {"ok": false, "path": "", "error": "unew.ini の保存先がありません"}
+	var dir := path.get_base_dir()
+	if not dir.is_empty():
+		var dir_err := DirAccess.make_dir_recursive_absolute(dir)
+		if dir_err != OK and dir_err != ERR_ALREADY_EXISTS:
+			return {"ok": false, "path": path, "error": "保存先フォルダを作れません: " + dir}
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return {"ok": false, "path": path, "error": "unew.ini に書き込めません: " + path}
+	f.store_buffer(body)
+	f.close()
+	return {"ok": true, "path": path, "error": ""}
+
+
+## 取得結果を適用する一括処理(検証→保存→項目と更新の抽出)。
+## 失敗時はローカルを一切触らない。
+## {ok, path, items, updates, error} を返す。
+static func apply_fetched_ini(body: PackedByteArray, roots: Array, record: Dictionary) -> Dictionary:
+	var saved := save_ini_bytes(body, roots)
+	if not bool(saved.get("ok", false)):
+		return {"ok": false, "path": str(saved.get("path", "")), "items": [], "updates": [], "error": str(saved.get("error", ""))}
+	var items := parse_items(SkinFiles.decode_text_file(body))
+	return {"ok": true, "path": str(saved["path"]), "items": items, "updates": update_items(items, record), "error": ""}

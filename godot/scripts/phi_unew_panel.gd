@@ -37,6 +37,9 @@ var _current: Dictionary = {}
 var _fetch_url := ""
 var _trying_zip := false
 var _opened_once := false
+## unew.ini 自体のサーバー取得用(第149段)。アーカイブ取得とは別系統。
+var _ini_http: HTTPRequest = null
+var _ini_busy := false
 
 
 func _init(p_roots: Array = []) -> void:
@@ -53,6 +56,10 @@ func _init(p_roots: Array = []) -> void:
 	_http = HTTPRequest.new()
 	add_child(_http)
 	_http.request_completed.connect(_on_request_completed)
+	_ini_http = HTTPRequest.new()
+	_ini_http.timeout = 15.0
+	add_child(_ini_http)
+	_ini_http.request_completed.connect(_on_ini_request_completed)
 	reload()
 
 
@@ -65,6 +72,7 @@ func set_roots(p_roots: Array) -> void:
 
 func show_window() -> void:
 	reload()
+	_fetch_ini()
 	_apply_title_font()
 	if not _opened_once:
 		_opened_once = true
@@ -173,6 +181,43 @@ func reload() -> void:
 		_set_message(error_text, true)
 	else:
 		_set_message("", false)
+
+
+## サーバーの unew.ini を取りに行き、成功したらローカルを
+## 上書きして一覧を作り直す(第149段)。取得中・失敗時は
+## ローカルの内容のまま表示する。アーカイブ取得中は一覧を
+## 作り直すと取得状態と競合するので取りに行かない。
+func _fetch_ini() -> void:
+	if _ini_busy or _busy or _ini_http == null:
+		return
+	_ini_busy = true
+	_set_message("unew.ini を取得しています…", false)
+	var err := _ini_http.request(PhiUnew.UNEW_URL, PackedStringArray(["User-Agent: NeoPHI/" + PhiVersion.VERSION]))
+	if err != OK:
+		_ini_busy = false
+		_set_message("unew.ini を取得できませんでした。手元の内容で表示しています。", true)
+
+
+func _on_ini_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_ini_busy = false
+	if _busy:
+		return
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_set_message("unew.ini を取得できませんでした。手元の内容で表示しています。", true)
+		return
+	var applied := PhiUnew.apply_fetched_ini(body, _roots, PhiUnew.load_record())
+	if not bool(applied.get("ok", false)):
+		_set_message("unew.ini を取得できませんでした。手元の内容で表示しています。", true)
+		return
+	reload()
+	var updates: Array = applied["updates"]
+	if updates.is_empty():
+		_set_message("unew.ini を取得しました。", false)
+	else:
+		var titles: Array[String] = []
+		for item_var in updates:
+			titles.append(str((item_var as Dictionary).get("title", "")))
+		_set_message("新しい版があります: " + "、".join(titles), false)
 
 
 static func _short_date(text: String) -> String:

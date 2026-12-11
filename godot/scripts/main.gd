@@ -175,6 +175,9 @@ var _transfer_dialog: ConfirmationDialog = null
 var _transfer_label: Label = null
 var _transfer_tab: PhiCharacter = null
 var _unew_panel: PhiUnewPanel = null
+## 起動時の unew.ini サーバー取得 (第149段)。
+var _unew_http: HTTPRequest = null
+var _unew_busy := false
 
 ## 第4段: タブの一覧と行の部品。行の各タブは
 ## {tab, button, close, holder}。
@@ -271,6 +274,7 @@ func _ready() -> void:
 	# あるので、フックは次フレームにもう一度試す (冪等)。
 	_hook_macos_about_menu.call_deferred()
 	_start_auto_update_check()
+	_start_unew_fetch()
 	get_window().size_changed.connect(_on_window_size_changed)
 	var main_tab := _restore_tabs()
 	_activate_tab(main_tab)
@@ -2684,6 +2688,52 @@ func _show_update_dialog() -> void:
 func _on_update_open_page() -> void:
 	OS.shell_open(PhiUpdate.page_url(_update_info))
 	_update_dialog.hide()
+
+
+# -- 第149段: unew.ini のサーバー取得 -----------------------------------------
+
+func _start_unew_fetch() -> void:
+	## 起動時の unew.ini 取得。配布版でのみ行い、起動は妨げない
+	## (更新チェックと同じ流儀で少し待ってから非同期取得)。
+	if OS.has_feature("editor"):
+		return
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.wait_time = 3.0
+	timer.timeout.connect(_fetch_unew_ini)
+	add_child(timer)
+	timer.start()
+
+
+func _fetch_unew_ini() -> void:
+	if _unew_busy:
+		return
+	if _unew_http == null:
+		_unew_http = HTTPRequest.new()
+		_unew_http.timeout = 15.0
+		_unew_http.request_completed.connect(_on_unew_response)
+		add_child(_unew_http)
+	_unew_busy = true
+	var err := _unew_http.request(PhiUnew.UNEW_URL, PackedStringArray(["User-Agent: NeoPHI/" + PhiVersion.VERSION]))
+	if err != OK:
+		_unew_busy = false
+
+
+func _on_unew_response(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_unew_busy = false
+	# 失敗時は静かに諦める(ローカルの unew.ini は触らない)。
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		return
+	var applied := PhiUnew.apply_fetched_ini(body, _assets.philly_roots, PhiUnew.load_record())
+	if not bool(applied.get("ok", false)):
+		return
+	var updates: Array = applied["updates"]
+	if updates.is_empty():
+		return
+	var titles: Array[String] = []
+	for item_var in updates:
+		titles.append(str((item_var as Dictionary).get("title", "")))
+	_log_active("system", "キャラグラ・マップチップ・音楽の新しい版があります: " + "、".join(titles) + "。ツールメニューの「キャラグラとマップチップを取得する」から取得できます")
 
 
 func _show_about() -> void:
