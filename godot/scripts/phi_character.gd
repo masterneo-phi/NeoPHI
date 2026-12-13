@@ -2543,6 +2543,12 @@ func _apply_log_css() -> void:
 	# フロート表示の間は、スキンの地と色より窓の見た目を優先する。
 	if _float_mode:
 		_apply_float_log_look()
+	# 地を付け替えたら文字サイズの適用済みキャッシュを捨てる。
+	# 倍率が同じままだと refresh_ui_font_size が早期リターンして、
+	# 新しい地に下端余白 (content_margin_bottom) が付かないまま
+	# 残るため (test_stage42)。次の refresh で付け直される。
+	_applied_size = -1
+	_applied_log_font = -1
 
 
 func _on_map_zoom_changed(new_zoom: int) -> void:
@@ -3276,6 +3282,7 @@ func _on_event(event: Dictionary) -> void:
 				_ex_redeclared = true
 				session.send_line("#ex-switch pet=1")
 				session.send_line("#ex-switch job=1")
+				session.send_line("#ex-switch big=1")
 			_resolve_bump_watch(event)
 			_learn_self_gra(event)
 			if int(event.get("size", 7)) == 5:

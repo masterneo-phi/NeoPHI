@@ -110,8 +110,10 @@ func _test_parser() -> void:
 func _test_session_lines() -> void:
 	check(PhiSession.login_lines("testid").has("#ex-switch pet=1"), "login declares pet")
 	check(PhiSession.login_lines("testid").has("#ex-switch job=1"), "login declares job")
+	check(PhiSession.login_lines("testid").has("#ex-switch big=1"), "login declares big")
 	check(PhiSession.post_register_lines().has("#ex-switch pet=1"), "post-register declares pet")
 	check(PhiSession.post_register_lines().has("#ex-switch job=1"), "post-register declares job")
+	check(PhiSession.post_register_lines().has("#ex-switch big=1"), "post-register declares big")
 
 
 func _cells(dim: int, shift_y: int = 0) -> Array:

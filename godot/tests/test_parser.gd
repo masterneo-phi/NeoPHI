@@ -6,6 +6,15 @@ extends SceneTree
 
 const FIXTURE := "/home/hatch/workspace/phi-client-py/tests/fixtures/parser.json"
 
+## golden (wphi) と意図的に違う所。サーバは移動先が既定ポートの時
+## `#ch-srv <host>` とポートを省いて送る (phi_data.cpp: port<=0)。
+## NeoPHI のパーサは捨てずに DEFAULT_PORT (20017) で補う仕様なので、
+## この1ステップだけ期待値を NeoPHI 側の正しい出力に差し替える。
+## ここを外すと既知の失敗1件として残り続ける。
+const KNOWN_DIVERGENCES := {
+	"control[2]": [{"type": "worldTransfer", "state": "start", "server": "only:20017"}],
+}
+
 
 func _deep_equal(a: Variant, b: Variant) -> bool:
 	if a is Dictionary and b is Dictionary:
@@ -54,7 +63,7 @@ func _initialize() -> void:
 			var got: Array = []
 			for event in parser.feed(line):
 				got.append(event)
-			var want: Array = step["events"]
+			var want: Array = KNOWN_DIVERGENCES.get("%s[%d]" % [name, i], step["events"])
 			if not _deep_equal(got, want):
 				failures += 1
 				scenario_fail += 1

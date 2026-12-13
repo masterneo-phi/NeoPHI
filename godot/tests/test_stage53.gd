@@ -31,6 +31,13 @@ func _run() -> void:
 	f.store_string("TESTID1\n127.0.0.1 20019\n")
 	f.close()
 	var main: Node = Main.new()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage53_start.ini", "user://stage53_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	main.set("_tab_session_path", "user://stage53_start.ini")
+	main.set("_config_path", "user://stage53_cfg.ini")
 	root.add_child(main)
 	await process_frame
 	await process_frame

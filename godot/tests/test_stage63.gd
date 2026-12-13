@@ -23,6 +23,13 @@ func _initialize() -> void:
 func _run() -> void:
 	var ps := load("res://main.tscn") as PackedScene
 	var main: Node = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage63_tabs.ini", "user://stage63_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	main.set("_tab_session_path", "user://stage63_tabs.ini")
+	main.set("_config_path", "user://stage63_cfg.ini")
 	root.add_child(main)
 	await create_timer(0.6).timeout
 	var tab: Variant = main.call("_active_tab")

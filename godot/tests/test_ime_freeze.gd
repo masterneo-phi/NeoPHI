@@ -215,6 +215,11 @@ func _part3_setup() -> void:
 	_main = ps.instantiate()
 	_main.set("_tab_session_path", "user://ime_freeze_tabs.ini")
 	_main.set("_config_path", "user://ime_freeze_config.ini")
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://ime_freeze_tabs.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 	root.add_child(_main)
 
 

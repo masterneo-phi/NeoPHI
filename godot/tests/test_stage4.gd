@@ -391,7 +391,19 @@ func _test_clear_cache() -> void:
 
 
 func _test_version() -> void:
-	_check_eq(PhiVersion.VERSION, "0.7.14", "version number")
+	# 固定値で書くとリリースのたびに古くなって落ちるので、
+	# export_presets.cfg の application/version 系と一致するかを見る。
+	var preset_versions: Array[String] = []
+	var preset_file := FileAccess.open("res://export_presets.cfg", FileAccess.READ)
+	_check(preset_file != null, "version export presets readable")
+	if preset_file != null:
+		while not preset_file.eof_reached():
+			var line := preset_file.get_line().strip_edges()
+			if line.begins_with("application/version=") or line.begins_with("application/short_version="):
+				preset_versions.append(line.get_slice("=", 1).trim_prefix("\"").trim_suffix("\""))
+	_check(not preset_versions.is_empty(), "version export presets has version")
+	for preset_version in preset_versions:
+		_check_eq(preset_version, PhiVersion.VERSION, "version number matches export preset")
 	var action: Dictionary = PhiActions.get_action("VersionInfo")
 	_check_eq(str(action.get("caption", "")), "NeoPHI " + PhiVersion.VERSION, "version menu caption")
 	_check_eq(str(action.get("hint", "")), "バージョン情報を表示する", "version menu hint kept")

@@ -45,6 +45,13 @@ func _run() -> void:
 	# (3) 実物のボタンでドラッグとクリックを確かめる
 	var ps := load("res://main.tscn") as PackedScene
 	var main: Node = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage37_tabs.ini", "user://stage37_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	main.set("_tab_session_path", "user://stage37_tabs.ini")
+	main.set("_config_path", "user://stage37_cfg.ini")
 	root.add_child(main)
 	await create_timer(1.5).timeout
 	var tab: Node = main.call("_create_tab")

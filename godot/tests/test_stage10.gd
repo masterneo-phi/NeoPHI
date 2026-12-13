@@ -33,6 +33,13 @@ func _initialize() -> void:
 	_test_priv_window()
 	var ps := load("res://main.tscn") as PackedScene
 	_main = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage10_tabs.ini", "user://stage10_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_main.set("_tab_session_path", "user://stage10_tabs.ini")
+	_main.set("_config_path", "user://stage10_cfg.ini")
 	root.add_child(_main)
 	process_frame.connect(_on_frame)
 

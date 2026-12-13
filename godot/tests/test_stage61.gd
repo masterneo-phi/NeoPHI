@@ -40,6 +40,13 @@ func _run() -> void:
 	# (2)+(3) タブ側: バッチ蓄積と描き直しの後回し。
 	var ps := load("res://main.tscn") as PackedScene
 	var main: Node = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage61_tabs.ini", "user://stage61_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	main.set("_tab_session_path", "user://stage61_tabs.ini")
+	main.set("_config_path", "user://stage61_cfg.ini")
 	root.add_child(main)
 	await create_timer(0.6).timeout
 	var tab: Variant = main.call("_active_tab")

@@ -284,6 +284,13 @@ func _run() -> void:
 	_test_talk_action()
 	var ps := load("res://main.tscn") as PackedScene
 	_main = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage36_tabs.ini", "user://stage36_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_main.set("_tab_session_path", "user://stage36_tabs.ini")
+	_main.set("_config_path", "user://stage36_cfg.ini")
 	root.add_child(_main)
 	await create_timer(1.0).timeout
 	await _test_logout_exit()

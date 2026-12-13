@@ -62,6 +62,13 @@ func _run() -> void:
 	_test_actions()
 	var ps := load("res://main.tscn") as PackedScene
 	_main = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage18_tabs.ini", "user://stage18_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_main.set("_tab_session_path", "user://stage18_tabs.ini")
+	_main.set("_config_path", "user://stage18_cfg.ini")
 	root.add_child(_main)
 	await _wait(1.5)
 	var engine: Object = _main.get("_sound_engine")

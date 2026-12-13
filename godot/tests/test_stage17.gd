@@ -83,6 +83,13 @@ func _run() -> void:
 	_test_spacer_rule()
 	var ps := load("res://main.tscn") as PackedScene
 	_main = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと結果が環境で揺れるため、
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage17_tabs.ini", "user://stage17_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_main.set("_tab_session_path", "user://stage17_tabs.ini")
+	_main.set("_config_path", "user://stage17_cfg.ini")
 	root.add_child(_main)
 	await _wait(1.5)
 	_main.call("_ask_text", "Pay")

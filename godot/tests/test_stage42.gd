@@ -26,6 +26,15 @@ func _bottom(tab: PhiCharacter) -> float:
 func _run() -> void:
 	var ps := load("res://main.tscn") as PackedScene
 	var main: Node = ps.instantiate()
+	# 共有ホームの設定・タブセッションを読むと、復元タブの数や
+	# 起動時ズーム等の環境で結果が揺れる (実測: 共有 TabSession の
+	# 大量タブ復元で終了しなかった)。Main を作る他のテストと同じく
+	# 専用パスへ隔離し、add_child の前に消しておく。
+	for p in ["user://stage42_tabs.ini", "user://stage42_cfg.ini"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	main.set("_tab_session_path", "user://stage42_tabs.ini")
+	main.set("_config_path", "user://stage42_cfg.ini")
 	root.add_child(main)
 	await create_timer(1.0).timeout
 	var tab: PhiCharacter = main.call("_active_tab")
