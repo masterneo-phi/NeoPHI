@@ -40,8 +40,11 @@ godot --path . -- --host 127.0.0.1 --port 20017 --id guest
 
 指定が無い時は、実行ファイルのあるフォルダ直下 → macOS の .app の入った
 フォルダ直下 → カレントディレクトリ直下 → 開発用の
-`~/workspace/phi-option-data` の順に `chip_tofup` / `chara_tofup` を探します。
-見つからない場合はログ欄に警告が1行出ます。
+`~/workspace/phi-option-data` → ダウンロード/デスクトップ/書類/ホームの
+直下とその1段下のフォルダ の順に `chip_tofup` / `chara_tofup` を探します
+（macOS の App Translocation で隣のフォルダが見えなくなる場合の救済）。
+見つからない場合はログ欄の警告に加えて、直し方の案内ダイアログが出ます
+（地図が色の塊・キャラが黄色い四角になるのはこの状態です）。
 | `--assets-dir` | なし | Philly 式フォルダ（`chara/` や `Skins/` を持つもの。種族既定グラの解決に使う） |
 | `--skin` | Mine | Philly 式フォルダで使うスキン名 |
 | `--default-chara` | なし | フラット式で、見つからないキャラの代わりに使うBMP名 |

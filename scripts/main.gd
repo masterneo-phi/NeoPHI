@@ -9,8 +9,12 @@ extends Control
 ## 接続先とグラフィックスの場所はコマンドライン引数で渡す
 ## (`--` の後に書く)。グラフィックスの指定が無い時は、実行ファイルの
 ## あるフォルダ直下 → .app の入ったフォルダ直下 → カレントディレクトリ直下 →
-## 開発用の ~/workspace/phi-option-data の順に、同梱パック
-## (CHIP_PACKS / CHARA_PACKS)を探す。例:
+## 開発用の ~/workspace/phi-option-data → ダウンロード/デスクトップ等の
+## よくある置き場所 (直下と1段下のフォルダ) の順に、同梱パック
+## (CHIP_PACKS / CHARA_PACKS)を探す。最後の探索は、macOS の
+## App Translocation (隔離された .app が一時パスから起動され、
+## 隣のグラフィックスフォルダが見えなくなる) や、zip から
+## アプリだけ取り出して起動した場合の救済。例:
 ##   godot --path . -- --host 127.0.0.1 --port 20017 --id guest
 ##   --chip-dir ~/workspace/phi-option-data/chip_tofup
 ##   --chara-dir ~/workspace/phi-option-data/chara_tofup
@@ -237,6 +241,10 @@ var _elapsed := 0.0
 var _shot_done := false
 var _keytest: Array[String] = []
 var _assets_warning := ""
+var _assets_notice: AcceptDialog = null
+var _assets_notice_label: Label = null
+var _common_bases_cache: Array[String] = []
+var _common_bases_ready := false
 var _fx_demo := false
 var _fx_demo_in := 2.0
 
@@ -291,6 +299,9 @@ func _ready() -> void:
 	_log_active("system", "NeoPHI " + PhiVersion.VERSION)
 	if not _assets_warning.is_empty():
 		_log_active("system", _assets_warning)
+		# ログの1行だけでは見落とされ、地図が色の塊になる理由が
+		# 分からないため、案内をダイアログでも出す。
+		_show_assets_warning.call_deferred()
 	if _startup_connect:
 		# 明示の自動接続。同じキャラの復元タブがあればそちらに
 		# つなぎ、無ければ空タブにつなぐ。
@@ -956,45 +967,155 @@ func _apply_args(args: Dictionary) -> void:
 	set_meta("char_id", char_id)
 
 
-func _find_asset_dir(kind: String) -> String:
-	## 既定のグラフィックスフォルダを探す。見つからなければ "" を返す。
-	## 探す順序: (1)実行ファイルのあるフォルダ直下、(2)macOS の .app の
-	## 場合はバンドルを含むフォルダ直下、(3)カレントディレクトリ直下、
+static func primary_asset_bases(exe_path: String, home: String) -> Array[String]:
+	## グラフィックスを探す土台のうち、実行ファイルの場所から
+	## 決まるもの。(1)実行ファイルのあるフォルダ、(2)macOS の
+	## .app の場合はバンドルを含むフォルダ、(3)カレント、
 	## (4)開発用の ~/workspace/phi-option-data。
-	var exe_path := OS.get_executable_path()
+	var bases: Array[String] = []
 	var exe_dir := exe_path.get_base_dir()
-	var candidates: Array[String] = []
-	candidates.append(exe_dir.path_join(kind))
+	if not exe_dir.is_empty():
+		bases.append(exe_dir)
 	if exe_path.contains(".app/"):
-		var bundle_parent := exe_dir.get_base_dir().get_base_dir().get_base_dir()
-		candidates.append(bundle_parent.path_join(kind))
-	candidates.append(kind)
-	var home := OS.get_environment("HOME")
+		bases.append(exe_dir.get_base_dir().get_base_dir().get_base_dir())
+	bases.append(".")
 	if not home.is_empty():
-		candidates.append(home.path_join("workspace/phi-option-data").path_join(kind))
-	for candidate in candidates:
+		bases.append(home.path_join("workspace/phi-option-data"))
+	return bases
+
+
+static func common_asset_roots(home: String) -> Array[String]:
+	## zip を展開して置きがちな場所。macOS の App Translocation
+	## では実行ファイルのパスが一時フォルダに化けて、隣に置いた
+	## グラフィックスが見えなくなるため、ここも探す。
+	var roots: Array[String] = []
+	if not home.is_empty():
+		for name in ["Downloads", "Desktop", "Documents"]:
+			roots.append(home.path_join(name))
+		roots.append(home)
+	roots.append("/Applications")
+	return roots
+
+
+static func expand_asset_bases(roots: Array) -> Array[String]:
+	## 各置き場所そのものと、その直下のフォルダ1段分を土台にする。
+	## zip を展開するとフォルダが1段できる形 (Downloads/NeoPHI-.../
+	## chip_tofup) に対応する。NeoPHI を含む名前のフォルダを先に
+	## 見る。隠しフォルダと .app バンドルは対象にしない。
+	var bases: Array[String] = []
+	for root_var in roots:
+		var root := str(root_var)
+		if root.is_empty() or bases.has(root):
+			continue
+		bases.append(root)
+		var dir := DirAccess.open(root)
+		if dir == null:
+			continue
+		var names: Array[String] = []
+		dir.list_dir_begin()
+		var entry := dir.get_next()
+		while entry != "":
+			if dir.current_is_dir() and not entry.begins_with(".") \
+					and not entry.ends_with(".app"):
+				names.append(entry)
+			entry = dir.get_next()
+		dir.list_dir_end()
+		names.sort_custom(func(a: String, b: String) -> bool:
+			var a_neo := a.to_lower().contains("neophi")
+			var b_neo := b.to_lower().contains("neophi")
+			if a_neo != b_neo:
+				return a_neo
+			return a < b)
+		for name in names:
+			var sub := root.path_join(name)
+			if not bases.has(sub):
+				bases.append(sub)
+	return bases
+
+
+static func find_asset_dir_in(kind: String, bases: Array) -> String:
+	## 土台の順に `<土台>/<kind>` フォルダを探す。無ければ ""。
+	for base_var in bases:
+		var candidate := str(base_var).path_join(kind)
 		if DirAccess.open(candidate) != null:
 			return candidate
 	return ""
 
 
+func _common_asset_bases() -> Array[String]:
+	if not _common_bases_ready:
+		_common_bases_ready = true
+		_common_bases_cache = expand_asset_bases(
+			common_asset_roots(OS.get_environment("HOME")))
+	return _common_bases_cache
+
+
+func _find_asset_dir(kind: String) -> String:
+	## 既定のグラフィックスフォルダを探す。見つからなければ "" を返す。
+	## 実行ファイルの隣を最優先し、無ければよくある置き場所も探す
+	## (App Translocation やアプリだけ取り出した場合の救済)。
+	var exe_path := OS.get_executable_path()
+	var home := OS.get_environment("HOME")
+	var found := find_asset_dir_in(kind, primary_asset_bases(exe_path, home))
+	if not found.is_empty():
+		return found
+	return find_asset_dir_in(kind, _common_asset_bases())
+
+
 func _philly_root_bases() -> Array[String]:
 	## Philly ルート(`Skins/<スキン名>/` を含むフォルダ)を探す土台。
-	## _find_asset_dir と同じ順序: (1)実行ファイルのあるフォルダ直下、
-	## (2).app の場合はバンドルを含むフォルダ直下、(3)カレント直下、
-	## (4)開発用フォルダ。
-	var bases: Array[String] = []
+	## _find_asset_dir と同じ順序で、最後によくある置き場所も足す。
 	var exe_path := OS.get_executable_path()
-	var exe_dir := exe_path.get_base_dir()
-	bases.append(exe_dir)
-	if exe_path.contains(".app/"):
-		bases.append(exe_dir.get_base_dir().get_base_dir().get_base_dir())
-	bases.append(".")
 	var home := OS.get_environment("HOME")
+	var bases := primary_asset_bases(exe_path, home)
 	if not home.is_empty():
-		bases.append(home.path_join("workspace/phi-option-data"))
 		bases.append(home.path_join("workspace/philly-source/PhillySrc/Philly"))
+	for base in _common_asset_bases():
+		if not bases.has(base):
+			bases.append(base)
 	return bases
+
+
+static func assets_warning_text(warning: String, exe_path: String) -> String:
+	## グラフィックスが見つからない時の案内文。地図が色の塊と
+	## 黄色い四角になる理由と、直し方を出す。
+	var lines: Array[String] = []
+	lines.append(warning)
+	lines.append("")
+	lines.append("グラフィックスが読めないため、地図は色の塊で、")
+	lines.append("キャラクターは黄色い四角で表示されます。")
+	lines.append("")
+	lines.append("zip の中身をすべて同じフォルダに展開し、")
+	lines.append("chip_* / chara_* / Skins フォルダがアプリの隣に")
+	lines.append("ある状態で起動してください。")
+	if exe_path.contains("AppTranslocation"):
+		lines.append("")
+		lines.append("macOS の隔離機能 (App Translocation) で一時的な")
+		lines.append("場所から起動しているため、隣のフォルダが見えて")
+		lines.append("いません。NeoPHI.app を Finder で一度別の場所へ")
+		lines.append("移動してから起動し直すと直ります。")
+	return "\n".join(lines)
+
+
+func _show_assets_warning() -> void:
+	if _assets_warning.is_empty():
+		return
+	if _assets_notice == null:
+		_assets_notice = AcceptDialog.new()
+		_assets_notice.theme = _dialog_theme()
+		_assets_notice.transparent = true
+		_assets_notice.title = ""
+		_assets_notice.ok_button_text = "閉じる"
+		var box := VBoxContainer.new()
+		box.add_child(_dlg_title("グラフィックスが見つかりません"))
+		_assets_notice_label = Label.new()
+		box.add_child(_assets_notice_label)
+		_assets_notice.add_child(box)
+		_draggable_title(box, _assets_notice)
+		add_child(_assets_notice)
+	_assets_notice_label.text = assets_warning_text(
+		_assets_warning, OS.get_executable_path())
+	_assets_notice.popup_centered(Vector2i(520, 340))
 
 
 func _user_args() -> Dictionary:
