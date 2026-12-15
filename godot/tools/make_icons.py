@@ -1036,6 +1036,93 @@ def icon_layout_all_tabs():
     return im
 
 
+def icon_automap():
+    im, d = canvas()
+    # 折りたたみ地図 (3面) + 経路 + 赤ピン
+    for x, color in ((1, (219, 201, 143)), (7, (248, 236, 196)),
+                     (13, (228, 205, 148))):
+        d.rectangle([x, 4, x + 5, 15], fill=color)
+    d.rectangle([1, 4, 18, 15], outline=K)
+    for x in (7, 13):
+        d.line([x, 5, x, 14], fill=(154, 128, 76))
+    # 丘
+    d.polygon([(2, 14), (4, 11), (6, 14)], fill=(96, 176, 80),
+              outline=GREEN_D)
+    d.polygon([(8, 14), (10, 12), (12, 14)], fill=(120, 192, 92),
+              outline=GREEN_D)
+    # 川
+    for x, y in ((17, 5), (16, 6), (16, 7), (15, 8), (15, 9), (14, 10),
+                 (14, 11), (15, 12), (15, 13), (16, 14)):
+        d.point([(x, y)], fill=BLUE)
+    # 経路と出発点
+    for x, y in ((3, 14), (4, 13), (5, 13), (6, 12), (7, 11), (8, 10),
+                 (9, 9), (10, 8), (11, 7), (12, 6), (13, 6)):
+        d.point([(x, y)], fill=RED_D)
+    d.ellipse([2, 13, 4, 15], fill=GREEN, outline=K)
+    # 赤ピン
+    d.ellipse([13, 1, 17, 5], fill=RED, outline=K)
+    d.polygon([(14, 5), (16, 5), (15, 8)], fill=RED)
+    d.line([14, 5, 15, 8], fill=K)
+    d.line([16, 5, 15, 8], fill=K)
+    d.point([(15, 3)], fill=WHITE)
+    return im
+
+
+def icon_automap_list():
+    im, d = canvas()
+    # 後ろにのぞく地図 + 記録の一覧ページ
+    d.rectangle([6, 3, 18, 18], fill=(226, 205, 148), outline=K)
+    page(d, 2, 1, 15, 17)
+    d.line([4, 3, 10, 3], fill=STEEL_D)
+    for y, base in ((6, (140, 200, 120)), (10, (140, 190, 230)),
+                    (14, (240, 210, 140))):
+        # 小さい地図サムネイル
+        d.rectangle([4, y, 8, y + 2], fill=base)
+        d.line([4, y + 2, 8, y + 2], fill=(154, 128, 76))
+        d.point([(5, y + 1)], fill=GREEN)
+        d.point([(6, y + 1)], fill=RED_D)
+        d.point([(7, y)], fill=RED)
+        # 世界名の行
+        d.line([10, y, 13, y], fill=STEEL_D)
+        d.line([10, y + 2, 12, y + 2], fill=LGRAY)
+    return im
+
+
+def icon_automap_size():
+    im, d = canvas()
+    # 縮小マップの枠 + 拡大方向の矢印
+    d.rectangle([2, 4, 15, 17], fill=(248, 236, 196), outline=K)
+    d.line([6, 5, 6, 16], fill=(154, 128, 76))
+    d.line([11, 5, 11, 16], fill=(154, 128, 76))
+    d.polygon([(3, 16), (5, 12), (7, 16)], fill=(96, 176, 80),
+              outline=GREEN_D)
+    for x, y in ((13, 6), (12, 8), (12, 10), (13, 12), (14, 14)):
+        d.point([(x, y)], fill=BLUE)
+    d.ellipse([8, 8, 11, 11], fill=RED, outline=K)
+    d.point([(9, 9)], fill=WHITE)
+    # 右上へ広げる矢印
+    d.line([11, 9, 16, 4], fill=RED_D, width=2)
+    d.polygon([(12, 2), (18, 2), (18, 8), (16, 6), (14, 4)],
+              fill=RED, outline=K)
+    d.line([2, 18, 15, 18], fill=STEEL_D)
+    d.line([16, 5, 16, 17], fill=STEEL_D)
+    return im
+
+
+def icon_log_save_html():
+    im, d = canvas()
+    # ログのページ + HTML の山括弧
+    page(d, 3, 1, 16, 18)
+    d.line([5, 4, 10, 4], fill=GRAY)
+    d.line([5, 15, 10, 15], fill=GRAY)
+    orange = (233, 116, 24)
+    d.line([8, 7, 5, 10], fill=orange, width=2)
+    d.line([5, 10, 8, 13], fill=orange, width=2)
+    d.line([11, 7, 14, 10], fill=orange, width=2)
+    d.line([14, 10, 11, 13], fill=orange, width=2)
+    return im
+
+
 ICONS = {
     "Hit": ("Hit.bmp", icon_hit),
     "UiStyleFloat": ("UiStyleFloat.bmp", icon_ui_style_float),
@@ -1110,6 +1197,10 @@ ICONS = {
     "V6Bag": ("V6Bag.bmp", icon_v6_bag),
     "V6Trade": ("V6Trade.bmp", icon_v6_trade),
     "V6Quests": ("V6Quests.bmp", icon_v6_quests),
+    "AutoMap": ("AutoMap.bmp", icon_automap),
+    "AutoMapSize": ("AutoMapSize.bmp", icon_automap_size),
+    "AutoMapList": ("AutoMapList.bmp", icon_automap_list),
+    "LogSaveHtml": ("LogSaveHtml.bmp", icon_log_save_html),
 }
 for _n in range(1, 8):
     ICONS["Cast%d" % _n] = ("Cast%d.bmp" % _n,
@@ -1130,6 +1221,7 @@ NEW_INDEX_ACTIONS = [
     "UiStyleFloat", "MapAlignCenter", "MapAlignLeft", "MapAlignRight",
     "LayoutToAllTabs",
     "V6Bag", "V6Trade", "V6Quests",
+    "AutoMap", "AutoMapSize", "AutoMapList", "LogSaveHtml",
 ]
 
 # 既存の BMP を別名で使うアクション (Index.txt に行だけ足す)

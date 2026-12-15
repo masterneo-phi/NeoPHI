@@ -72,11 +72,13 @@ func _run() -> void:
 	var i_stop := items.find("LogScrollStop")
 	var i_smooth := items.find("SmoothScroll")
 	var i_automap := items.find("AutoMap")
+	var i_automap_size := items.find("AutoMapSize")
 	var i_automap_list := items.find("AutoMapList")
 	var i_magic := items.find("DispMagic")
 	check(i_stop >= 0 and i_smooth == i_stop + 1 and i_automap == i_smooth + 1
-		and i_automap_list == i_automap + 1 and i_magic == i_automap_list + 1,
-		"menu order: LogScrollStop < SmoothScroll < AutoMap < AutoMapList < DispMagic")
+		and i_automap_size == i_automap + 1
+		and i_automap_list == i_automap_size + 1 and i_magic == i_automap_list + 1,
+		"menu order: LogScrollStop < SmoothScroll < AutoMap < AutoMapSize < AutoMapList < DispMagic")
 
 	# --- Main を立てる (タブ復元は隔離) ---
 	var main: Node = Main.new()

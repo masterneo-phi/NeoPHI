@@ -448,10 +448,46 @@ var automap_avoid_rect := Rect2()
 var _automap_segment: PhiAutomap.Segment = null
 var _automap_pos := Vector2i.ZERO
 var _automap_dir := 0
-## 縮小マップの一辺 (px) と、表示する範囲 (マス)。
-const AUTOMAP_PX := 176.0
+## 縮小マップの希望する一辺 (px、第154段)。設定から
+## PhiCharacter.apply_automap が渡す。地図領域が狭ければ
+## automap_rect_for が領域内に収まる大きさへ縮める。
+var automap_size := 256.0:
+	set(value):
+		automap_size = clampf(value, 128.0, 512.0)
+		queue_redraw()
+## 表示する範囲 (マス) と、右上からの余白 (px)。
 const AUTOMAP_CELLS := 63
 const AUTOMAP_MARGIN := 8.0
+
+
+static func automap_rect_for(view_size: Vector2, requested_px: float,
+		avoid_rect: Rect2) -> Rect2:
+	## 縮小マップを置く矩形。希望サイズを尊重し、地図領域
+	## そのものへ収まる大きさまでだけ縮める (割合で頭打ちに
+	## すると、大きく選んでも見た目が変わらないため)。
+	## ログフロート窓と重なる時は左、入らなければ下へ逃がし、
+	## それでも入らなければ領域内へ寄せる (画面外へ出さない)。
+	var px := minf(clampf(requested_px, 128.0, 512.0),
+		minf(view_size.x, view_size.y) - AUTOMAP_MARGIN * 2.0)
+	if px < 48.0:
+		return Rect2()
+	var rect := Rect2(view_size.x - px - AUTOMAP_MARGIN, AUTOMAP_MARGIN, px, px)
+	if avoid_rect.size.x > 0.0 and rect.intersects(avoid_rect):
+		var left := Rect2(avoid_rect.position.x - px - AUTOMAP_MARGIN,
+			AUTOMAP_MARGIN, px, px)
+		var below := Rect2(rect.position.x,
+			avoid_rect.end.y + AUTOMAP_MARGIN, px, px)
+		if left.position.x >= AUTOMAP_MARGIN:
+			rect = left
+		elif below.end.y <= view_size.y - AUTOMAP_MARGIN:
+			rect = below
+		else:
+			rect = left
+	rect.position.x = clampf(rect.position.x, AUTOMAP_MARGIN,
+		maxf(AUTOMAP_MARGIN, view_size.x - px - AUTOMAP_MARGIN))
+	rect.position.y = clampf(rect.position.y, AUTOMAP_MARGIN,
+		maxf(AUTOMAP_MARGIN, view_size.y - px - AUTOMAP_MARGIN))
+	return rect
 
 
 func set_automap(seg: PhiAutomap.Segment, pos: Vector2i, dir_num: int) -> void:
@@ -474,15 +510,10 @@ func _draw_automap() -> void:
 	var tex := seg.texture()
 	if tex == null:
 		return
-	var px := minf(AUTOMAP_PX, minf(size.x, size.y) * 0.42)
-	if px < 48.0:
+	var rect := automap_rect_for(size, automap_size, automap_avoid_rect)
+	if rect.size.x < 48.0:
 		return
-	var rect := Rect2(size.x - px - AUTOMAP_MARGIN, AUTOMAP_MARGIN, px, px)
-	if automap_avoid_rect.size.x > 0.0 and rect.intersects(automap_avoid_rect):
-		rect.position.x = automap_avoid_rect.position.x - px - AUTOMAP_MARGIN
-		if rect.position.x < AUTOMAP_MARGIN:
-			rect.position.x = size.x - px - AUTOMAP_MARGIN
-			rect.position.y = automap_avoid_rect.end.y + AUTOMAP_MARGIN
+	var px := rect.size.x
 	draw_rect(rect, Color(0.03, 0.03, 0.05, 0.72))
 	# 自分中心の切り取り範囲 (区画座標)。画像は bounds 原点。
 	var half := AUTOMAP_CELLS / 2
@@ -519,19 +550,24 @@ func _draw_automap() -> void:
 				draw_line(Vector2(cell_left.x, sy),
 					Vector2(cell_left.x + cell_px, sy), edge_color(south), 1.5)
 	draw_rect(rect, Color(1, 1, 1, 0.45), false, 1.0)
-	# 北の印と、自分の位置・向き。
+	# 北の印と、自分の位置・向き。大きさに合わせて少し拡大する。
+	var marker_scale := clampf(px / 256.0, 0.75, 1.75)
 	if label_font != null:
-		draw_string(label_font, rect.position + Vector2(4, 14), "N",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+		var n_size := int(round(14.0 * marker_scale))
+		draw_string(label_font,
+			rect.position + Vector2(4, n_size + 2), "N",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, n_size, Color(1, 1, 1, 0.85))
 	var center := rect.get_center()
 	var facing := Vector2(0, -1)
 	match _automap_dir:
 		2: facing = Vector2(1, 0)
 		4: facing = Vector2(0, 1)
 		6: facing = Vector2(-1, 0)
-	draw_line(center, center + facing * 9.0, Color.WHITE, 2.0)
-	draw_circle(center, 3.5, Color(1.0, 0.25, 0.25))
-	draw_arc(center, 5.5, 0.0, TAU, 20, Color.WHITE, 1.0)
+	draw_line(center, center + facing * 10.0 * marker_scale,
+		Color.WHITE, 2.0 * marker_scale)
+	draw_circle(center, 3.5 * marker_scale, Color(1.0, 0.25, 0.25))
+	draw_arc(center, 5.5 * marker_scale, 0.0, TAU, 24, Color.WHITE,
+		maxf(1.0, marker_scale))
 var _prev_cells: Array = []
 ## 自キャラの表示名 (PhiCharacter が渡す)。地図行の中から
 ## 自分の行を見分けるのに使う。

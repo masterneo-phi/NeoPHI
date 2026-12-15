@@ -9,8 +9,12 @@ extends Control
 ## 接続先とグラフィックスの場所はコマンドライン引数で渡す
 ## (`--` の後に書く)。グラフィックスの指定が無い時は、実行ファイルの
 ## あるフォルダ直下 → .app の入ったフォルダ直下 → カレントディレクトリ直下 →
-## 開発用の ~/workspace/phi-option-data の順に、同梱パック
-## (CHIP_PACKS / CHARA_PACKS)を探す。例:
+## 開発用の ~/workspace/phi-option-data → ダウンロード/デスクトップ等の
+## よくある置き場所 (直下と1段下のフォルダ) の順に、同梱パック
+## (CHIP_PACKS / CHARA_PACKS)を探す。最後の探索は、macOS の
+## App Translocation (隔離された .app が一時パスから起動され、
+## 隣のグラフィックスフォルダが見えなくなる) や、zip から
+## アプリだけ取り出して起動した場合の救済。例:
 ##   godot --path . -- --host 127.0.0.1 --port 20017 --id guest
 ##   --chip-dir ~/workspace/phi-option-data/chip_tofup
 ##   --chara-dir ~/workspace/phi-option-data/chara_tofup
@@ -165,6 +169,11 @@ var _display_size_dialog: ConfirmationDialog = null
 var _display_menu_spin: SpinBox = null
 var _display_icon_spin: SpinBox = null
 var _display_repeat_spin: SpinBox = null
+var _automap_size_dialog: ConfirmationDialog = null
+var _automap_size_slider: HSlider = null
+var _automap_size_spin: SpinBox = null
+var _automap_size_original := PhiConfig.DEFAULT_AUTOMAP_SIZE
+var _automap_size_syncing := false
 var _alt_confirm_dialog: ConfirmationDialog = null
 var _alt_confirm_label: Label = null
 var _pending_alt_action := ""
@@ -232,6 +241,10 @@ var _elapsed := 0.0
 var _shot_done := false
 var _keytest: Array[String] = []
 var _assets_warning := ""
+var _assets_notice: AcceptDialog = null
+var _assets_notice_label: Label = null
+var _common_bases_cache: Array[String] = []
+var _common_bases_ready := false
 var _fx_demo := false
 var _fx_demo_in := 2.0
 
@@ -286,6 +299,9 @@ func _ready() -> void:
 	_log_active("system", "NeoPHI " + PhiVersion.VERSION)
 	if not _assets_warning.is_empty():
 		_log_active("system", _assets_warning)
+		# ログの1行だけでは見落とされ、地図が色の塊になる理由が
+		# 分からないため、案内をダイアログでも出す。
+		_show_assets_warning.call_deferred()
 	if _startup_connect:
 		# 明示の自動接続。同じキャラの復元タブがあればそちらに
 		# つなぎ、無ければ空タブにつなぐ。
@@ -951,45 +967,155 @@ func _apply_args(args: Dictionary) -> void:
 	set_meta("char_id", char_id)
 
 
-func _find_asset_dir(kind: String) -> String:
-	## 既定のグラフィックスフォルダを探す。見つからなければ "" を返す。
-	## 探す順序: (1)実行ファイルのあるフォルダ直下、(2)macOS の .app の
-	## 場合はバンドルを含むフォルダ直下、(3)カレントディレクトリ直下、
+static func primary_asset_bases(exe_path: String, home: String) -> Array[String]:
+	## グラフィックスを探す土台のうち、実行ファイルの場所から
+	## 決まるもの。(1)実行ファイルのあるフォルダ、(2)macOS の
+	## .app の場合はバンドルを含むフォルダ、(3)カレント、
 	## (4)開発用の ~/workspace/phi-option-data。
-	var exe_path := OS.get_executable_path()
+	var bases: Array[String] = []
 	var exe_dir := exe_path.get_base_dir()
-	var candidates: Array[String] = []
-	candidates.append(exe_dir.path_join(kind))
+	if not exe_dir.is_empty():
+		bases.append(exe_dir)
 	if exe_path.contains(".app/"):
-		var bundle_parent := exe_dir.get_base_dir().get_base_dir().get_base_dir()
-		candidates.append(bundle_parent.path_join(kind))
-	candidates.append(kind)
-	var home := OS.get_environment("HOME")
+		bases.append(exe_dir.get_base_dir().get_base_dir().get_base_dir())
+	bases.append(".")
 	if not home.is_empty():
-		candidates.append(home.path_join("workspace/phi-option-data").path_join(kind))
-	for candidate in candidates:
+		bases.append(home.path_join("workspace/phi-option-data"))
+	return bases
+
+
+static func common_asset_roots(home: String) -> Array[String]:
+	## zip を展開して置きがちな場所。macOS の App Translocation
+	## では実行ファイルのパスが一時フォルダに化けて、隣に置いた
+	## グラフィックスが見えなくなるため、ここも探す。
+	var roots: Array[String] = []
+	if not home.is_empty():
+		for name in ["Downloads", "Desktop", "Documents"]:
+			roots.append(home.path_join(name))
+		roots.append(home)
+	roots.append("/Applications")
+	return roots
+
+
+static func expand_asset_bases(roots: Array) -> Array[String]:
+	## 各置き場所そのものと、その直下のフォルダ1段分を土台にする。
+	## zip を展開するとフォルダが1段できる形 (Downloads/NeoPHI-.../
+	## chip_tofup) に対応する。NeoPHI を含む名前のフォルダを先に
+	## 見る。隠しフォルダと .app バンドルは対象にしない。
+	var bases: Array[String] = []
+	for root_var in roots:
+		var root := str(root_var)
+		if root.is_empty() or bases.has(root):
+			continue
+		bases.append(root)
+		var dir := DirAccess.open(root)
+		if dir == null:
+			continue
+		var names: Array[String] = []
+		dir.list_dir_begin()
+		var entry := dir.get_next()
+		while entry != "":
+			if dir.current_is_dir() and not entry.begins_with(".") \
+					and not entry.ends_with(".app"):
+				names.append(entry)
+			entry = dir.get_next()
+		dir.list_dir_end()
+		names.sort_custom(func(a: String, b: String) -> bool:
+			var a_neo := a.to_lower().contains("neophi")
+			var b_neo := b.to_lower().contains("neophi")
+			if a_neo != b_neo:
+				return a_neo
+			return a < b)
+		for name in names:
+			var sub := root.path_join(name)
+			if not bases.has(sub):
+				bases.append(sub)
+	return bases
+
+
+static func find_asset_dir_in(kind: String, bases: Array) -> String:
+	## 土台の順に `<土台>/<kind>` フォルダを探す。無ければ ""。
+	for base_var in bases:
+		var candidate := str(base_var).path_join(kind)
 		if DirAccess.open(candidate) != null:
 			return candidate
 	return ""
 
 
+func _common_asset_bases() -> Array[String]:
+	if not _common_bases_ready:
+		_common_bases_ready = true
+		_common_bases_cache = expand_asset_bases(
+			common_asset_roots(OS.get_environment("HOME")))
+	return _common_bases_cache
+
+
+func _find_asset_dir(kind: String) -> String:
+	## 既定のグラフィックスフォルダを探す。見つからなければ "" を返す。
+	## 実行ファイルの隣を最優先し、無ければよくある置き場所も探す
+	## (App Translocation やアプリだけ取り出した場合の救済)。
+	var exe_path := OS.get_executable_path()
+	var home := OS.get_environment("HOME")
+	var found := find_asset_dir_in(kind, primary_asset_bases(exe_path, home))
+	if not found.is_empty():
+		return found
+	return find_asset_dir_in(kind, _common_asset_bases())
+
+
 func _philly_root_bases() -> Array[String]:
 	## Philly ルート(`Skins/<スキン名>/` を含むフォルダ)を探す土台。
-	## _find_asset_dir と同じ順序: (1)実行ファイルのあるフォルダ直下、
-	## (2).app の場合はバンドルを含むフォルダ直下、(3)カレント直下、
-	## (4)開発用フォルダ。
-	var bases: Array[String] = []
+	## _find_asset_dir と同じ順序で、最後によくある置き場所も足す。
 	var exe_path := OS.get_executable_path()
-	var exe_dir := exe_path.get_base_dir()
-	bases.append(exe_dir)
-	if exe_path.contains(".app/"):
-		bases.append(exe_dir.get_base_dir().get_base_dir().get_base_dir())
-	bases.append(".")
 	var home := OS.get_environment("HOME")
+	var bases := primary_asset_bases(exe_path, home)
 	if not home.is_empty():
-		bases.append(home.path_join("workspace/phi-option-data"))
 		bases.append(home.path_join("workspace/philly-source/PhillySrc/Philly"))
+	for base in _common_asset_bases():
+		if not bases.has(base):
+			bases.append(base)
 	return bases
+
+
+static func assets_warning_text(warning: String, exe_path: String) -> String:
+	## グラフィックスが見つからない時の案内文。地図が色の塊と
+	## 黄色い四角になる理由と、直し方を出す。
+	var lines: Array[String] = []
+	lines.append(warning)
+	lines.append("")
+	lines.append("グラフィックスが読めないため、地図は色の塊で、")
+	lines.append("キャラクターは黄色い四角で表示されます。")
+	lines.append("")
+	lines.append("zip の中身をすべて同じフォルダに展開し、")
+	lines.append("chip_* / chara_* / Skins フォルダがアプリの隣に")
+	lines.append("ある状態で起動してください。")
+	if exe_path.contains("AppTranslocation"):
+		lines.append("")
+		lines.append("macOS の隔離機能 (App Translocation) で一時的な")
+		lines.append("場所から起動しているため、隣のフォルダが見えて")
+		lines.append("いません。NeoPHI.app を Finder で一度別の場所へ")
+		lines.append("移動してから起動し直すと直ります。")
+	return "\n".join(lines)
+
+
+func _show_assets_warning() -> void:
+	if _assets_warning.is_empty():
+		return
+	if _assets_notice == null:
+		_assets_notice = AcceptDialog.new()
+		_assets_notice.theme = _dialog_theme()
+		_assets_notice.transparent = true
+		_assets_notice.title = ""
+		_assets_notice.ok_button_text = "閉じる"
+		var box := VBoxContainer.new()
+		box.add_child(_dlg_title("グラフィックスが見つかりません"))
+		_assets_notice_label = Label.new()
+		box.add_child(_assets_notice_label)
+		_assets_notice.add_child(box)
+		_draggable_title(box, _assets_notice)
+		add_child(_assets_notice)
+	_assets_notice_label.text = assets_warning_text(
+		_assets_warning, OS.get_executable_path())
+	_assets_notice.popup_centered(Vector2i(520, 340))
 
 
 func _user_args() -> Dictionary:
@@ -2291,6 +2417,7 @@ func _do_action(action_name: String) -> void:
 			_save_config()
 			for t in _tabs:
 				t.apply_scroll_stop()
+				t.apply_automap()
 			_update_action_states()
 			_log_active("system", "初期設定に戻しました(スキンと地図の大きさは次回起動から有効です)")
 		"clear-cache":
@@ -2325,6 +2452,8 @@ func _do_action(action_name: String) -> void:
 				t.apply_automap()
 			_update_action_states()
 			_save_config()
+		"automap-size-dialog":
+			_show_automap_size_dialog()
 		"automap-list":
 			_show_automap_list()
 		"smooth-scroll-toggle":
@@ -3718,6 +3847,97 @@ func _on_display_size_confirmed() -> void:
 		t.refresh_ui_font_size()
 		t.refresh_toolbar_icon_size()
 	_save_config()
+
+
+# -- オートマッピングのサイズ設定 ----------------------------------------------
+## 右上の縮小マップの一辺を 128〜512px で調整する (第154段)。
+## スライダーを動かすとその場で大きさが変わるプレビュー付きで、
+## 「やめる」や窓を閉じた時は元の大きさに戻る。
+
+func _show_automap_size_dialog() -> void:
+	if _automap_size_dialog == null:
+		_automap_size_dialog = ConfirmationDialog.new()
+		_automap_size_dialog.theme = _dialog_theme()
+		_automap_size_dialog.transparent = true
+		_automap_size_dialog.title = ""
+		_automap_size_dialog.ok_button_text = "設定"
+		_automap_size_dialog.cancel_button_text = "やめる"
+		var box := VBoxContainer.new()
+		_automap_size_dialog.add_child(box)
+		box.add_child(_dlg_title("オートマッピングのサイズ"))
+		var label := Label.new()
+		label.text = "右上の縮小マップの一辺 (%d〜%dpx)" % [
+			PhiConfig.MIN_AUTOMAP_SIZE, PhiConfig.MAX_AUTOMAP_SIZE]
+		box.add_child(label)
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		_automap_size_slider = HSlider.new()
+		_automap_size_slider.min_value = PhiConfig.MIN_AUTOMAP_SIZE
+		_automap_size_slider.max_value = PhiConfig.MAX_AUTOMAP_SIZE
+		_automap_size_slider.step = 8
+		_automap_size_slider.custom_minimum_size = Vector2(260, 0)
+		_automap_size_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(_automap_size_slider)
+		_automap_size_spin = SpinBox.new()
+		_automap_size_spin.min_value = PhiConfig.MIN_AUTOMAP_SIZE
+		_automap_size_spin.max_value = PhiConfig.MAX_AUTOMAP_SIZE
+		_automap_size_spin.step = 8
+		_automap_size_spin.suffix = "px"
+		row.add_child(_automap_size_spin)
+		var presets := HBoxContainer.new()
+		box.add_child(presets)
+		for preset in [[176, "小 176"], [256, "標準 256"],
+				[352, "大 352"], [480, "特大 480"]]:
+			var button := Button.new()
+			button.text = str(preset[1])
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.pressed.connect(_preview_automap_size.bind(int(preset[0])))
+			presets.add_child(button)
+		var note := Label.new()
+		note.text = "地図の領域が狭い時は、収まる大きさまで自動で縮みます。"
+		box.add_child(note)
+		_automap_size_slider.value_changed.connect(
+			func(value: float) -> void: _preview_automap_size(int(value)))
+		_automap_size_spin.value_changed.connect(
+			func(value: float) -> void: _preview_automap_size(int(value)))
+		_automap_size_dialog.confirmed.connect(_on_automap_size_confirmed)
+		_automap_size_dialog.canceled.connect(_on_automap_size_canceled)
+		_automap_size_dialog.close_requested.connect(_on_automap_size_canceled)
+		_draggable_title(box, _automap_size_dialog)
+		add_child(_automap_size_dialog)
+	_automap_size_original = clampi(_config.automap_size,
+		PhiConfig.MIN_AUTOMAP_SIZE, PhiConfig.MAX_AUTOMAP_SIZE)
+	_preview_automap_size(_automap_size_original)
+	_automap_size_dialog.popup_centered(Vector2i(440, 220))
+
+
+func _preview_automap_size(px: int) -> void:
+	var value := clampi(px, PhiConfig.MIN_AUTOMAP_SIZE,
+		PhiConfig.MAX_AUTOMAP_SIZE)
+	if not _automap_size_syncing:
+		_automap_size_syncing = true
+		if _automap_size_slider != null:
+			_automap_size_slider.value = value
+		if _automap_size_spin != null:
+			_automap_size_spin.value = value
+		_automap_size_syncing = false
+	for t in _tabs:
+		t.apply_automap_size(value)
+
+
+func _on_automap_size_confirmed() -> void:
+	_config.automap_size = clampi(int(_automap_size_spin.value),
+		PhiConfig.MIN_AUTOMAP_SIZE, PhiConfig.MAX_AUTOMAP_SIZE)
+	_automap_size_original = _config.automap_size
+	for t in _tabs:
+		t.apply_automap()
+	_save_config()
+
+
+func _on_automap_size_canceled() -> void:
+	_preview_automap_size(_automap_size_original)
+	if _automap_size_dialog != null:
+		_automap_size_dialog.hide()
 
 
 # -- 第4段: 超魔法メニュー ------------------------------------------------------

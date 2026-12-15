@@ -79,6 +79,13 @@ const MIN_LOG_WIDTH := 280
 const DEFAULT_MOVE_REPEAT_MS := 60
 const MIN_MOVE_REPEAT_MS := 0
 const MAX_MOVE_REPEAT_MS := 500
+## オートマッピング縮小マップの一辺 (px、第154段)。
+## 既定は従来の 176px では小さいという指摘を受けて 256px。
+## 地図領域が狭い時は MapView 側で領域内に収まる大きさへ
+## 自動で縮めるので、ここでは希望する大きさだけを持つ。
+const DEFAULT_AUTOMAP_SIZE := 256
+const MIN_AUTOMAP_SIZE := 128
+const MAX_AUTOMAP_SIZE := 512
 ## 旧設定の移行で窓幅から差し引く右列の幅の目安。
 ## ズーム3時の列幅 144＋区切り 4。これで旧設定の地図幅が保たれる。
 const MIGRATION_COLUMN_ALLOWANCE := 148
@@ -109,6 +116,9 @@ var mouse_move_line := false
 ## オートマッピングの縮小マップを地図の右上に出すか (第150段。
 ## 既定 on)。off でも記録自体は続ける。
 var automap := true
+## 縮小マップの一辺 (px、第154段)。表示メニュー
+## 「オートマッピングのサイズ...」で調整する。
+var automap_size := DEFAULT_AUTOMAP_SIZE
 var window_width := DEFAULT_WINDOW_WIDTH
 var window_height := DEFAULT_WINDOW_HEIGHT
 var split_ratio := DEFAULT_SPLIT_RATIO
@@ -241,6 +251,7 @@ func reset() -> void:
 	search_hint_name = true
 	mouse_move_line = false
 	automap = true
+	automap_size = DEFAULT_AUTOMAP_SIZE
 	window_width = DEFAULT_WINDOW_WIDTH
 	window_height = DEFAULT_WINDOW_HEIGHT
 	split_ratio = DEFAULT_SPLIT_RATIO
@@ -310,6 +321,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	search_hint_name = bool(cfg.get_value("Map", "SearchHintName", true))
 	mouse_move_line = bool(cfg.get_value("Map", "MouseMoveLine", false))
 	automap = bool(cfg.get_value("Map", "AutoMap", true))
+	automap_size = clampi(int(cfg.get_value("Map", "AutoMapSize", DEFAULT_AUTOMAP_SIZE)), MIN_AUTOMAP_SIZE, MAX_AUTOMAP_SIZE)
 	var ww := int(cfg.get_value("Disp", "WindowWidth", DEFAULT_WINDOW_WIDTH))
 	window_width = ww if ww >= 320 else DEFAULT_WINDOW_WIDTH
 	var wh := int(cfg.get_value("Disp", "WindowHeight", DEFAULT_WINDOW_HEIGHT))
@@ -417,6 +429,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Map", "SearchHintName", search_hint_name)
 	cfg.set_value("Map", "MouseMoveLine", mouse_move_line)
 	cfg.set_value("Map", "AutoMap", automap)
+	cfg.set_value("Map", "AutoMapSize", clampi(automap_size, MIN_AUTOMAP_SIZE, MAX_AUTOMAP_SIZE))
 	cfg.set_value("Disp", "WindowWidth", window_width)
 	cfg.set_value("Disp", "WindowHeight", window_height)
 	cfg.set_value("Disp", "SplitRatio", split_ratio)

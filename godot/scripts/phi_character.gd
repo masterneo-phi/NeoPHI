@@ -2719,6 +2719,15 @@ func apply_automap() -> void:
 	## いる地形が自分の居場所ではないため)。
 	if map_view != null and _config != null:
 		map_view.automap_enabled = _config.automap and not _scene_phantom
+		map_view.automap_size = float(_config.automap_size)
+		map_view.queue_redraw()
+
+
+func apply_automap_size(px: int) -> void:
+	## サイズ設定画面のプレビュー用 (第154段)。設定値は
+	## 変えず、縮小マップの表示だけを一時的に変える。
+	if map_view != null:
+		map_view.automap_size = float(px)
 		map_view.queue_redraw()
 
 
