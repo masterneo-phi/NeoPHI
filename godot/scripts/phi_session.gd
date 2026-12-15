@@ -180,6 +180,8 @@ static func login_lines(p_char_id: Variant, p_map_size: int = 121, p_map_style: 
 		"#ex-switch pet=1",
 		"#ex-switch job=1",
 		"#ex-switch big=1",
+		"#ex-switch edge=1",
+		"#ex-switch scene=1",
 	])
 	return lines
 
@@ -201,6 +203,8 @@ static func post_register_lines(p_map_size: int = 121, p_map_style: String = "so
 		"#ex-switch pet=1",
 		"#ex-switch job=1",
 		"#ex-switch big=1",
+		"#ex-switch edge=1",
+		"#ex-switch scene=1",
 	]
 
 

@@ -148,15 +148,27 @@ func _run() -> void:
 		"wipe on held until off arrives")
 
 	# --- (3) 足元の影 ---
+	# 中心は足の接地点 (絵の下端) よりわずかに奥。手前に
+	# 出過ぎると楕円が足元から離れて浮いて見える
+	# (2026-12-15 指摘) ため、中心が下端より上にあることと
+	# 手前への張り出しが影の高さの 3 割以下であることを固定。
+	var r0 := MapView.chara_shadow_rect(100.0, 200.0, 16.0, 32.0)
+	check(absf(r0.size.x - 20.0) < 0.001 and absf(r0.size.y - 7.0) < 0.001,
+		"shadow size for normal chara (got %v)" % r0.size)
+	check(absf(r0.get_center().x - 108.0) < 0.001
+		and absf(r0.get_center().y - 230.6) < 0.001,
+		"shadow center slightly behind feet (got %v)" % r0.get_center())
+	check(r0.get_center().y < 232.0 and r0.end.y - 232.0 <= r0.size.y * 0.3 + 0.001,
+		"shadow does not spill far in front of feet (end %s)" % str(r0.end))
 	var r1 := MapView.chara_shadow_rect(100.0, 200.0, 32.0, 32.0)
-	check(absf(r1.size.x - 40.0) < 0.001 and absf(r1.size.y - 16.0) < 0.001,
-		"shadow size for normal chara (got %v)" % r1.size)
-	check(absf(r1.get_center().x - 116.0) < 0.001 and absf(r1.get_center().y - 236.0) < 0.001,
-		"shadow centered on feet (got %v)" % r1.get_center())
+	check(absf(r1.size.x - 40.0) < 0.001 and absf(r1.size.y - 14.0) < 0.001,
+		"shadow size for giant chara (got %v)" % r1.size)
+	check(absf(r1.get_center().x - 116.0) < 0.001 and absf(r1.get_center().y - 229.2) < 0.001,
+		"shadow centered behind feet (got %v)" % r1.get_center())
 	var r2 := MapView.chara_shadow_rect(0.0, 0.0, 64.0, 64.0)
-	check(absf(r2.size.x - 80.0) < 0.001 and absf(r2.size.y - 32.0) < 0.001
-		and absf(r2.get_center().y - 72.0) < 0.001,
-		"shadow scales for big chara (got %v)" % r2)
+	check(absf(r2.size.x - 80.0) < 0.001 and absf(r2.size.y - 28.0) < 0.001
+		and absf(r2.get_center().y - 58.4) < 0.001,
+		"shadow scales for big chara (got %s)" % str(r2))
 	var t1: Texture2D = mv.call("_shadow_texture")
 	var t2: Texture2D = mv.call("_shadow_texture")
 	check(t1 != null and t1 == t2, "shadow texture generated once and cached")

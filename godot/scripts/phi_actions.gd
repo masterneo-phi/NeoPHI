@@ -129,6 +129,8 @@ const ACTIONS := {
 	"SSMap": {"caption": "マップ画像の保存", "hint": "地図だけの画像を ScreenShot フォルダに保存する", "kind": "screenshot"},
 	"LogScrollStop": {"caption": "ログスクロール停止", "hint": "新しい行が来てもログを自動でスクロールしない", "kind": "scroll-toggle"},
 	"SmoothScroll": {"caption": "スムーズマップスクロール", "hint": "移動時に地図をドット単位で滑らかにスクロールする(北固定の時だけ)", "kind": "smooth-scroll-toggle"},
+	"AutoMap": {"caption": "オートマッピング", "hint": "歩いた地形を記録し、地図の右上に縮小マップを表示する", "kind": "automap-toggle"},
+	"AutoMapList": {"caption": "マッピング一覧", "hint": "世界ごとのマッピング記録を一覧表示する", "kind": "automap-list"},
 	"DispMagic": {"caption": "魔法表示", "hint": "魔法の軌跡や着弾を地図に表示する(サーバーからの表示情報)", "kind": "disp-magic-toggle"},
 	"UiStyleFloat": {"caption": "新スタイル (フロート表示)", "hint": "ログと入力欄を地図の上に浮かせて表示する新スタイル。外すと従来の配置 (旧スタイル) になる", "kind": "ui-style-toggle"},
 	"LayoutToAllTabs": {"caption": "窓配置を全タブにそろえる", "hint": "いまのタブのログ窓と入力窓の位置・大きさ・フォントを、全タブに同じく適用する", "kind": "layout-to-all-tabs"},
@@ -150,7 +152,7 @@ const MENUS := [
 	{"name": "操作", "items": ["NewPrivWindow", "Loud", "TalkAdd", "SayAllTabs", "-", "SetCG", "ActionSay", "FakeAction", "-", "SendMail", "ReadMail", "DelMail", "-", "ChatMode", "Address", "ServerVersion"]},
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
-	{"name": "表示", "items": ["M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
+	{"name": "表示", "items": ["M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
 	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
 ]
 

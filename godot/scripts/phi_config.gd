@@ -106,6 +106,9 @@ var search_hint_name := true
 ## マウス移動時に目安ラインを描くか (Philly [Map]
 ## MouseMoveLine。既定 off)。
 var mouse_move_line := false
+## オートマッピングの縮小マップを地図の右上に出すか (第150段。
+## 既定 on)。off でも記録自体は続ける。
+var automap := true
 var window_width := DEFAULT_WINDOW_WIDTH
 var window_height := DEFAULT_WINDOW_HEIGHT
 var split_ratio := DEFAULT_SPLIT_RATIO
@@ -237,6 +240,7 @@ func reset() -> void:
 	smooth_scroll = true
 	search_hint_name = true
 	mouse_move_line = false
+	automap = true
 	window_width = DEFAULT_WINDOW_WIDTH
 	window_height = DEFAULT_WINDOW_HEIGHT
 	split_ratio = DEFAULT_SPLIT_RATIO
@@ -305,6 +309,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	disp_magic = bool(cfg.get_value("Map", "DispMagicClientSide", true))
 	search_hint_name = bool(cfg.get_value("Map", "SearchHintName", true))
 	mouse_move_line = bool(cfg.get_value("Map", "MouseMoveLine", false))
+	automap = bool(cfg.get_value("Map", "AutoMap", true))
 	var ww := int(cfg.get_value("Disp", "WindowWidth", DEFAULT_WINDOW_WIDTH))
 	window_width = ww if ww >= 320 else DEFAULT_WINDOW_WIDTH
 	var wh := int(cfg.get_value("Disp", "WindowHeight", DEFAULT_WINDOW_HEIGHT))
@@ -411,6 +416,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Map", "DispMagicClientSide", disp_magic)
 	cfg.set_value("Map", "SearchHintName", search_hint_name)
 	cfg.set_value("Map", "MouseMoveLine", mouse_move_line)
+	cfg.set_value("Map", "AutoMap", automap)
 	cfg.set_value("Disp", "WindowWidth", window_width)
 	cfg.set_value("Disp", "WindowHeight", window_height)
 	cfg.set_value("Disp", "SplitRatio", split_ratio)

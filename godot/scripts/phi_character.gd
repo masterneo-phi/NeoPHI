@@ -171,6 +171,14 @@ var _ex_redeclared := false
 var _exp := 0
 var _world := ""
 var _area := ""
+## オートマッピングの追跡 (第150段)。記録は全タブ共有の
+## PhiAutomap.Store に世界ごとに残る。
+var _automap := PhiAutomap.Tracker.new()
+## 幻影ビュー中か (第152段)。サーバの `#fx scene on/off` で
+## 切り替わる。幻影中は見えている地形が自分の居場所ではない
+## ため、オートマッピング記録と縮小マップ、5x5 の自分合成を
+## 止める。切断・世界移動 (接続し直し含む) で解除する。
+var _scene_phantom := false
 var _mapset := ""
 ## #mapset-define のスロット (1〜3) → マップセット名。
 var _defines: Dictionary = {}
@@ -714,6 +722,8 @@ func _feed_appraisal(text: String) -> void:
 	## ログの表示行 (複数行あり) を鑑定の取り込みへ流す。
 	## アイテム側が取り込み中の行は魔法側へ渡さない (アイテム
 	## 鑑定の中に出る Spell 行などを魔法と誤認しないため)。
+	_appr_item.set_context(_world, _area)
+	_appr_magic.set_context(_world, _area)
 	for line in text.split("\n"):
 		var was_capturing := _appr_item.is_capturing()
 		var rec := _appr_item.feed_line(line)
@@ -751,6 +761,36 @@ func appraisal_remove(kind: String, name: String) -> void:
 
 func appraisal_owner_name() -> String:
 	return _player_name
+
+
+func _appraisal_store(kind: String) -> PhiAppraisal:
+	return _appr_magic if kind == PhiAppraisal.KIND_MAGIC else _appr_item
+
+
+func appraisal_set_note(kind: String, name: String, note: String) -> bool:
+	## 1件ごとのメモ (Philly の備考) を保存する。
+	if _appraisal_store(kind).set_note(name, note):
+		appraisal_changed.emit()
+		return true
+	return false
+
+
+func appraisal_import(kind: String, path: String, policy: String) -> Dictionary:
+	## 他の人の鑑定データ (JSON / Philly CSV / .udt) をマージする。
+	flush_appraisal()
+	var stats := _appraisal_store(kind).import_from_file(path, policy)
+	appraisal_changed.emit()
+	return stats
+
+
+func appraisal_export(kind: String, path: String) -> Dictionary:
+	flush_appraisal()
+	return _appraisal_store(kind).export_to_file(path)
+
+
+func appraisal_export_philly(kind: String, dir: String) -> Dictionary:
+	flush_appraisal()
+	return _appraisal_store(kind).export_philly_to_dir(dir)
 
 
 func flush_appraisal() -> void:
@@ -937,6 +977,9 @@ func _process(_delta: float) -> void:
 
 
 func clear_held_input() -> void:
+	_automap.reset()
+	if map_view != null:
+		map_view.set_automap(null, Vector2i.ZERO, 0)
 	_held_moves.clear()
 	_held_step_pending_until = 0
 	_held_seq_sent = false
@@ -1043,6 +1086,7 @@ func _build_ui() -> void:
 	map_view = MapView.new()
 	map_view.set_session_live(false)  # 接続するまでアニメーションしない
 	apply_smooth_scroll()
+	apply_automap()
 	apply_map_zoom()
 	apply_magic_effect()
 	map_view.label_font = _font
@@ -1713,6 +1757,7 @@ func _place_floats() -> void:
 	_floats_placed = true
 	_floats_placed_map_size = mw
 	_clamp_float_panels()
+	_sync_automap_avoid()
 
 
 func _clamp_float_panels() -> void:
@@ -1724,6 +1769,7 @@ func _clamp_float_panels() -> void:
 			continue
 		var max_pos := Vector2(maxf(0.0, map_view.size.x - panel.size.x), maxf(0.0, map_view.size.y - panel.size.y))
 		panel.position = Vector2(clampf(panel.position.x, 0.0, max_pos.x), clampf(panel.position.y, 0.0, max_pos.y))
+	_sync_automap_avoid()
 
 
 func _on_map_resized_floats() -> void:
@@ -2043,6 +2089,7 @@ func _move_float_panel(panel: PanelContainer, target_global: Vector2) -> void:
 	var local: Vector2 = map_view.get_global_transform().affine_inverse() * target_global
 	var max_pos := Vector2(maxf(0.0, map_view.size.x - panel.size.x), maxf(0.0, map_view.size.y - panel.size.y))
 	panel.position = Vector2(clampf(local.x, 0.0, max_pos.x), clampf(local.y, 0.0, max_pos.y))
+	_sync_automap_avoid()
 
 
 func _resize_float_panel(panel: PanelContainer, mouse_global: Vector2) -> void:
@@ -2053,6 +2100,7 @@ func _resize_float_panel(panel: PanelContainer, mouse_global: Vector2) -> void:
 	ns.y = clampf(ns.y, min_size.y, maxf(min_size.y, map_view.size.y - panel.position.y))
 	panel.size = ns
 	_apply_float_fonts()
+	_sync_automap_avoid()
 
 
 func _end_float_drag() -> void:
@@ -2398,8 +2446,13 @@ func _note_sent(text: String) -> void:
 		return
 	_last_command = first.split(" ")[0]
 	var mv: Variant = _sent_move_dir(first)
-	if mv != null and map_view != null:
-		map_view.note_move(mv)
+	if mv != null:
+		if map_view != null:
+			map_view.note_move(mv)
+		# 幻影ビュー中の移動ヒントは、解除後の実フレームへ
+		# 誤って効かせないよう記録側へ渡さない (第152段)。
+		if not _scene_phantom:
+			_automap.note_move(mv)
 
 
 func _sent_move_dir(first: String) -> Variant:
@@ -2659,6 +2712,59 @@ func apply_smooth_scroll() -> void:
 		map_view.smooth_scroll = _config.smooth_scroll
 
 
+func apply_automap() -> void:
+	## 表示メニュー「オートマッピング」の反映 (第150段)。
+	## off でも記録は続けて、縮小マップだけ隠す。幻影ビュー中
+	## (第152段) は設定にかかわらず縮小マップを隠す (見えて
+	## いる地形が自分の居場所ではないため)。
+	if map_view != null and _config != null:
+		map_view.automap_enabled = _config.automap and not _scene_phantom
+		map_view.queue_redraw()
+
+
+func _set_scene_phantom(on: bool) -> void:
+	## 幻影ビュー状態の切り替え (第152段)。縮小マップの表示は
+	## apply_automap 経由で追随させる。記録の抑止は
+	## _feed_automap / _note_sent がフラグを見て行う。
+	if _scene_phantom == on:
+		return
+	_scene_phantom = on
+	apply_automap()
+
+
+func automap_current() -> Dictionary:
+	## 一覧ウィンドウ用に、今いる世界と区画と自位置を返す。
+	if _automap.record == null:
+		return {}
+	return {"key": _automap.record.key, "segment": _automap.segment,
+		"pos": _automap.self_pos}
+
+
+func _sync_automap_avoid() -> void:
+	## 新スタイルではログフロート窓が右上にあるので、縮小
+	## マップがその下に隠れないよう避ける矩形を渡す。
+	if map_view == null:
+		return
+	if _float_mode and _log_float != null and _log_float.visible:
+		map_view.automap_avoid_rect = Rect2(_log_float.position, _log_float.size)
+	else:
+		map_view.automap_avoid_rect = Rect2()
+	map_view.queue_redraw()
+
+
+func _feed_automap(event: Dictionary) -> void:
+	## 地図フレームをオートマッピングへ取り込み、縮小マップを更新する。
+	## 幻影ビュー中は他所の地形なので記録しない (第152段)。
+	if _scene_phantom:
+		return
+	if host.is_empty() or port <= 0:
+		return
+	var hostport := "%s:%d" % [host, port]
+	var key := PhiAutomap.world_key(hostport, _world)
+	if _automap.feed(event, key, _world, hostport) and map_view != null:
+		map_view.set_automap(_automap.segment, _automap.self_pos, _automap.dir_num)
+
+
 func apply_map_zoom() -> void:
 	## マップサイズ設定 (窓に合わせる / 固定倍率) の反映。
 	if map_view != null and _config != null:
@@ -2844,6 +2950,18 @@ func _check_bigmap_watchdog(now_ms: int) -> void:
 ## (_mapset/_defines) と v6 の16枠・体力表示の両方。MapView 側の
 ## 表も空の定義で作り直させる。
 func _reset_map_state() -> void:
+	_world = ""
+	_area = ""
+	# 幻影ビューは前の世界の演出なので持ち越さない (第152段)。
+	# 世界が変わったら pet/job/big/edge/scene の再申告も
+	# 最初の地図でやり直す (ログイン申告時点ではキャラが
+	# 盤面に居らず空振りするため)。
+	_scene_phantom = false
+	_ex_redeclared = false
+	apply_automap()
+	_automap.reset()
+	if map_view != null:
+		map_view.set_automap(null, Vector2i.ZERO, 0)
 	_mapset = ""
 	_defines.clear()
 	_v6_was_active = false
@@ -3072,6 +3190,9 @@ func _on_session_closed() -> void:
 	_held_moves.clear()
 	_held_step_pending_until = 0
 	_held_seq_sent = false
+	# 幻影ビュー中でも切断で解除する (第152段)。再接続先で
+	# 記録・縮小マップ・自分合成が止まったままにならないよう。
+	_set_scene_phantom(false)
 	_clear_pet_job()
 	_hide_list_overlay()
 	_v6_bag = []
@@ -3283,6 +3404,8 @@ func _on_event(event: Dictionary) -> void:
 				session.send_line("#ex-switch pet=1")
 				session.send_line("#ex-switch job=1")
 				session.send_line("#ex-switch big=1")
+				session.send_line("#ex-switch edge=1")
+				session.send_line("#ex-switch scene=1")
 			_resolve_bump_watch(event)
 			_learn_self_gra(event)
 			if int(event.get("size", 7)) == 5:
@@ -3332,8 +3455,10 @@ func _on_event(event: Dictionary) -> void:
 			map_view.set_compass_direction(int(event.get("dir", 0)), north_fix_now())
 			map_view.set_compass_mode_style(effective_map_style())
 			map_view.set_map_style(effective_map_style())
+			_feed_automap(event)
 			_repeat_on_map()
 		"eagleEye":
+			_feed_automap(event)
 			_play_se("scan.wav")
 			log_message("system", "EagleEye %dx%d" % [int(event.get("width", 0)), int(event.get("height", 0))])
 			eagle_eye_received.emit(event, _assets, _mapset, float(map_view.zoom), _defines.duplicate())
@@ -4524,6 +4649,8 @@ func _handle_fx(ev: Dictionary) -> void:
 	## MapView の演出状態へ、画像系はここで捌く。効果音と
 	## BGM 変更は音の担当なのでここで捌く。
 	match str(ev.get("kind", "")):
+		"scene":
+			_set_scene_phantom(bool(ev.get("on", false)))
 		"se":
 			_fx_play_se(ev)
 		"bgm":
@@ -5660,6 +5787,10 @@ func _fixup_classic_self(event: Dictionary) -> void:
 	## クライアント向けに、名前欄が空の自分行が (2, 3) に来る事は
 	## ある)。自分のマス (2, 3) は視界の中心で、向きは常に B。
 	## 名前なしの行があれば自分の名前にし、無ければ合成して足す。
+	## 幻影ビュー中 (第152段) は自分がその場に居ないので、
+	## 合成も名前の付け直しもしない。
+	if _scene_phantom:
+		return
 	var chars: Array = event.get("chars", [])
 	var has_self := false
 	for ch_var in chars:

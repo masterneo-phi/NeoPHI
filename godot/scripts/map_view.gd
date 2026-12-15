@@ -104,6 +104,177 @@ const FALLBACK_CHIP_DEFAULT := Color(0.251, 0.251, 0.251)
 ## render_auto_relief.py / render_auto_relief_move2.py) と一致させる。
 ## 1段の高さ (px)。
 const RELIEF_STEP := 8
+
+## 境界通行 (第151段)。サーバの #m57 E / #m121 E 行で届く
+## セル境界の種類。値はサーバ (phi_dm.h EDGE_*) と同じ。
+const EDGE_CLIFF := 1       ## 崖
+const EDGE_MONSTER := 2     ## バリアー (対モンスター)
+const EDGE_INTELLIGENT := 3 ## バリアー (対知的生物)
+const EDGE_ASTRAL := 4      ## バリアー (アストラル体除く全て)
+const EDGE_FENCE := 5       ## 柵・カウンター
+const EDGE_KIND_MASK := 0x07
+const EDGE_ONEWAY_FWD := 0x08  ## 一方通行: 画面右/下へだけ通れる
+const EDGE_ONEWAY_BACK := 0x10 ## 一方通行: 画面左/上へだけ通れる
+## 崖面ストリップの厚さ (px)。下側セルの上部に岩面を描く。
+const EDGE_CLIFF_STRIP := 14
+const EDGE_CLIFF_SIDE := 8
+
+
+static func edge_code_at(cells: Array, w: int, h: int, col: int, row: int, axis: int) -> int:
+	## セルの境界コード。axis 0 = 画面右、1 = 画面下。範囲外は 0。
+	if col < 0 or col >= w or row < 0 or row >= h:
+		return 0
+	var idx := row * w + col
+	if idx >= cells.size():
+		return 0
+	var cell: Dictionary = cells[idx]
+	return int(cell.get("edge_r" if axis == 0 else "edge_d", 0))
+
+
+static func edge_color(code: int) -> Color:
+	## 縮小マップ・全体図の境界線の色。
+	match code & EDGE_KIND_MASK:
+		EDGE_CLIFF:
+			return Color(0.92, 0.82, 0.62)
+		EDGE_FENCE:
+			return Color(0.85, 0.62, 0.35)
+		EDGE_ASTRAL:
+			return Color(0.55, 0.9, 1.0)
+		_:
+			return Color(1.0, 0.55, 0.45)
+
+
+func _edge_rect(x: float, y: float, w: float, h: float, z: float, col: Color) -> void:
+	draw_rect(Rect2(x * z, y * z, w * z, h * z), col)
+
+
+func _draw_edges_row(cells: Array, dims: Vector2i, z: float, row: int) -> void:
+	## 境界通行の描画。横境界は下側セルの上部へ崖面ストリップ
+	## (岩面+縁のハイライト+地層+亀裂+足元の影) を描き、
+	## 上段を明るく下段を暗くして高低差を読ませる (B案)。
+	## 縦境界は低い側のセル端へ岩帯を描く。柵・バリアーは
+	## 柱と横木、対知的生物は中央に札、アストラル除くは
+	## 光る帯。一方通行崖は通れる向きへ矢印を付ける。
+	for col in range(dims.x):
+		# 北境界 (北セルの edge_d)。最上行の北は視界外なので描かない。
+		if row > 0:
+			var code := edge_code_at(cells, dims.x, dims.y, col, row - 1, 1)
+			if code != 0:
+				_draw_edge_h(code, col, row, z,
+					height_at_wh(cells, dims.x, dims.y, col, row - 1),
+					height_at_wh(cells, dims.x, dims.y, col, row))
+		# 南境界は次行の北境界として描く。最下行だけここで描く。
+		if row == dims.y - 1:
+			var code := edge_code_at(cells, dims.x, dims.y, col, row, 1)
+			if code != 0:
+				_draw_edge_h(code, col, row + 1, z,
+					height_at_wh(cells, dims.x, dims.y, col, row),
+					height_at_wh(cells, dims.x, dims.y, col, row))
+		# 西境界 (西セルの edge_r)。
+		if col > 0:
+			var code := edge_code_at(cells, dims.x, dims.y, col - 1, row, 0)
+			if code != 0:
+				_draw_edge_v(code, col, row, z,
+					height_at_wh(cells, dims.x, dims.y, col - 1, row),
+					height_at_wh(cells, dims.x, dims.y, col, row))
+		if col == dims.x - 1:
+			var code := edge_code_at(cells, dims.x, dims.y, col, row, 0)
+			if code != 0:
+				_draw_edge_v(code, col + 1, row, z,
+					height_at_wh(cells, dims.x, dims.y, col, row),
+					height_at_wh(cells, dims.x, dims.y, col, row))
+
+
+func _draw_edge_h(code: int, col: int, boundary_row: int, z: float, h_north: int, h_south: int) -> void:
+	var x := float(col * CHIP_SIZE)
+	var y := float(MAP_TOP + boundary_row * CHIP_SIZE)
+	var kind := code & EDGE_KIND_MASK
+	if kind == EDGE_CLIFF:
+		if h_north >= h_south:
+			# 岩面ストリップ (下側セルの上部)。上段は明るく、下段は暗く。
+			_edge_rect(x, y - 16, 32, 16, z, Color(1, 1, 1, 0.05))
+			_edge_rect(x, y, 32, EDGE_CLIFF_STRIP, z, Color(0.23, 0.16, 0.11))
+			_edge_rect(x, y, 32, 2, z, Color(0.85, 0.78, 0.62))
+			_edge_rect(x, y + 5, 32, 1, z, Color(0.35, 0.25, 0.17))
+			_edge_rect(x, y + 9, 32, 1, z, Color(0.16, 0.11, 0.08))
+			for cx in [4.0, 13.0, 22.0]:
+				_edge_rect(x + cx, y + 2, 1, 11, z, Color(0.12, 0.09, 0.06))
+			_edge_rect(x, y + EDGE_CLIFF_STRIP, 32, 3, z, Color(0, 0, 0, 0.35))
+			for rubble in [Vector2(3, 15), Vector2(11, 16), Vector2(20, 15), Vector2(27, 16)]:
+				_edge_rect(x + rubble.x, y + rubble.y, 2, 1, z, Color(0.4, 0.32, 0.24))
+			_edge_rect(x, y + EDGE_CLIFF_STRIP + 3, 32, 15, z, Color(0, 0, 0, 0.10))
+		else:
+			# 南が高い崖は面が見えない。北セルの足元の影と縁の線で示す。
+			_edge_rect(x, y - 7, 32, 7, z, Color(0, 0, 0, 0.35))
+			_edge_rect(x, y - 1, 32, 2, z, Color(0.85, 0.78, 0.62))
+		if code & EDGE_ONEWAY_FWD:
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x + 13, y + 4) * z, Vector2(x + 19, y + 4) * z,
+				Vector2(x + 16, y + 10) * z]), Color(0.95, 0.9, 0.75))
+		elif code & EDGE_ONEWAY_BACK:
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x + 13, y + 10) * z, Vector2(x + 19, y + 10) * z,
+				Vector2(x + 16, y + 4) * z]), Color(0.95, 0.9, 0.75))
+	elif kind == EDGE_ASTRAL:
+		_edge_rect(x, y - 2, 32, 4, z, Color(0.55, 0.9, 1.0, 0.45))
+		_edge_rect(x, y - 1, 32, 1, z, Color(0.9, 1.0, 1.0, 0.8))
+	else:
+		# 柵・バリアー: 柱と横木。対知的生物は中央に札。
+		_edge_rect(x, y - 5, 32, 2, z, Color(0.45, 0.32, 0.2))
+		_edge_rect(x, y + 3, 32, 2, z, Color(0.45, 0.32, 0.2))
+		for px in [2.0, 15.0, 28.0]:
+			_edge_rect(x + px, y - 7, 3, 14, z, Color(0.35, 0.24, 0.15))
+		if kind == EDGE_MONSTER:
+			_edge_rect(x, y - 1, 32, 1, z, Color(0.8, 0.3, 0.25))
+		elif kind == EDGE_INTELLIGENT:
+			_edge_rect(x + 12, y - 4, 8, 8, z, Color(0.92, 0.9, 0.82))
+			_edge_rect(x + 15, y - 2, 2, 4, z, Color(0.25, 0.2, 0.15))
+
+
+func _draw_edge_v(code: int, boundary_col: int, row: int, z: float, h_west: int, h_east: int) -> void:
+	var x := float(boundary_col * CHIP_SIZE)
+	var y := float(MAP_TOP + row * CHIP_SIZE)
+	var kind := code & EDGE_KIND_MASK
+	if kind == EDGE_CLIFF:
+		if h_west >= h_east:
+			# 岩帯は東セル (低い側) の左端。
+			_edge_rect(x - 16, y, 16, 32, z, Color(1, 1, 1, 0.05))
+			_edge_rect(x, y, EDGE_CLIFF_SIDE, 32, z, Color(0.23, 0.16, 0.11))
+			_edge_rect(x, y, 2, 32, z, Color(0.85, 0.78, 0.62))
+			_edge_rect(x + 4, y, 1, 32, z, Color(0.35, 0.25, 0.17))
+			for cy in [6.0, 17.0, 27.0]:
+				_edge_rect(x + 2, y + cy, 6, 1, z, Color(0.12, 0.09, 0.06))
+			_edge_rect(x + EDGE_CLIFF_SIDE, y, 3, 32, z, Color(0, 0, 0, 0.35))
+			_edge_rect(x + EDGE_CLIFF_SIDE + 3, y, 21, 32, z, Color(0, 0, 0, 0.08))
+		else:
+			# 東が高い崖は西セル (低い側) の右端に岩帯。
+			_edge_rect(x - EDGE_CLIFF_SIDE, y, EDGE_CLIFF_SIDE, 32, z, Color(0.23, 0.16, 0.11))
+			_edge_rect(x - 2, y, 2, 32, z, Color(0.85, 0.78, 0.62))
+			_edge_rect(x - 5, y, 1, 32, z, Color(0.35, 0.25, 0.17))
+			for cy in [6.0, 17.0, 27.0]:
+				_edge_rect(x - EDGE_CLIFF_SIDE, y + cy, 6, 1, z, Color(0.12, 0.09, 0.06))
+		if code & EDGE_ONEWAY_FWD:
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x + 1, y + 13) * z, Vector2(x + 1, y + 19) * z,
+				Vector2(x + 7, y + 16) * z]), Color(0.95, 0.9, 0.75))
+		elif code & EDGE_ONEWAY_BACK:
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x + 7, y + 13) * z, Vector2(x + 7, y + 19) * z,
+				Vector2(x + 1, y + 16) * z]), Color(0.95, 0.9, 0.75))
+	elif kind == EDGE_ASTRAL:
+		_edge_rect(x - 2, y, 4, 32, z, Color(0.55, 0.9, 1.0, 0.45))
+		_edge_rect(x - 1, y, 1, 32, z, Color(0.9, 1.0, 1.0, 0.8))
+	else:
+		_edge_rect(x - 5, y, 2, 32, z, Color(0.45, 0.32, 0.2))
+		_edge_rect(x + 3, y, 2, 32, z, Color(0.45, 0.32, 0.2))
+		for py in [2.0, 15.0, 28.0]:
+			_edge_rect(x - 7, y + py, 14, 3, z, Color(0.35, 0.24, 0.15))
+		if kind == EDGE_MONSTER:
+			_edge_rect(x - 1, y, 1, 32, z, Color(0.8, 0.3, 0.25))
+		elif kind == EDGE_INTELLIGENT:
+			_edge_rect(x - 4, y + 12, 8, 8, z, Color(0.92, 0.9, 0.82))
+			_edge_rect(x - 1, y + 14, 2, 4, z, Color(0.25, 0.2, 0.15))
+
 ## 段ごとの上面の色調倍率 (サンプルの TONE。+3 は +2 からの延長)。
 const RELIEF_TONES := {-1: 0.80, 1: 1.07, 2: 1.15, 3: 1.22}
 ## 段面の帯の土色 (サンプルの EARTH)。
@@ -268,6 +439,99 @@ var map_style := "solid"
 
 func set_map_style(p_style: String) -> void:
 	map_style = p_style
+## オートマッピング (第150段)。右上に縮小マップを出すかと、
+## 今いる区画・自位置・向き。記録そのものは PhiAutomap が持つ。
+var automap_enabled := true
+## 縮小マップが避ける矩形 (新スタイルのログフロート窓)。
+## 重なる時はその左、入らなければ下へずらして描く。
+var automap_avoid_rect := Rect2()
+var _automap_segment: PhiAutomap.Segment = null
+var _automap_pos := Vector2i.ZERO
+var _automap_dir := 0
+## 縮小マップの一辺 (px) と、表示する範囲 (マス)。
+const AUTOMAP_PX := 176.0
+const AUTOMAP_CELLS := 63
+const AUTOMAP_MARGIN := 8.0
+
+
+func set_automap(seg: PhiAutomap.Segment, pos: Vector2i, dir_num: int) -> void:
+	_automap_segment = seg
+	_automap_pos = pos
+	_automap_dir = dir_num
+	queue_redraw()
+
+
+func _draw_automap() -> void:
+	## 地図の右上に、記録済み地形の縮小マップを北固定で出す。
+	## 自分を中心に AUTOMAP_CELLS マス四方。未記録は透けて
+	## 下の地図が見える。FX の暗転・ワイプより下に描くので、
+	## 演出中は一緒に隠れる。
+	if not automap_enabled or _automap_segment == null:
+		return
+	var seg := _automap_segment
+	if not seg.has_bounds:
+		return
+	var tex := seg.texture()
+	if tex == null:
+		return
+	var px := minf(AUTOMAP_PX, minf(size.x, size.y) * 0.42)
+	if px < 48.0:
+		return
+	var rect := Rect2(size.x - px - AUTOMAP_MARGIN, AUTOMAP_MARGIN, px, px)
+	if automap_avoid_rect.size.x > 0.0 and rect.intersects(automap_avoid_rect):
+		rect.position.x = automap_avoid_rect.position.x - px - AUTOMAP_MARGIN
+		if rect.position.x < AUTOMAP_MARGIN:
+			rect.position.x = size.x - px - AUTOMAP_MARGIN
+			rect.position.y = automap_avoid_rect.end.y + AUTOMAP_MARGIN
+	draw_rect(rect, Color(0.03, 0.03, 0.05, 0.72))
+	# 自分中心の切り取り範囲 (区画座標)。画像は bounds 原点。
+	var half := AUTOMAP_CELLS / 2
+	var src_pos := Vector2(_automap_pos - seg.bounds.position - Vector2i(half, half))
+	var src := Rect2(src_pos, Vector2(AUTOMAP_CELLS, AUTOMAP_CELLS))
+	# 画像の外にはみ出す分は、対応する表示位置をずらして描く。
+	var cell_px := px / float(AUTOMAP_CELLS)
+	var img_rect := Rect2(Vector2.ZERO, Vector2(seg.bounds.size))
+	var clipped := src.intersection(img_rect)
+	if clipped.size.x > 0.0 and clipped.size.y > 0.0:
+		var dst := Rect2(rect.position + (clipped.position - src.position) * cell_px,
+			clipped.size * cell_px)
+		draw_texture_rect_region(tex, dst, clipped)
+	# 境界通行の記録を線で描く (東境界・南境界)。
+	for pos_v in seg.edges.keys():
+		var pos: Vector2i = pos_v
+		var packed := int(seg.edges[pos])
+		var cell_left := rect.position + Vector2(
+			pos.x - _automap_pos.x + half, pos.y - _automap_pos.y + half) * cell_px
+		var east := packed & 0xFF
+		var south := (packed >> 8) & 0xFF
+		if east != 0:
+			var ex := cell_left.x + cell_px
+			if ex >= rect.position.x and ex <= rect.end.x \
+					and cell_left.y + cell_px >= rect.position.y \
+					and cell_left.y <= rect.end.y:
+				draw_line(Vector2(ex, cell_left.y),
+					Vector2(ex, cell_left.y + cell_px), edge_color(east), 1.5)
+		if south != 0:
+			var sy := cell_left.y + cell_px
+			if sy >= rect.position.y and sy <= rect.end.y \
+					and cell_left.x + cell_px >= rect.position.x \
+					and cell_left.x <= rect.end.x:
+				draw_line(Vector2(cell_left.x, sy),
+					Vector2(cell_left.x + cell_px, sy), edge_color(south), 1.5)
+	draw_rect(rect, Color(1, 1, 1, 0.45), false, 1.0)
+	# 北の印と、自分の位置・向き。
+	if label_font != null:
+		draw_string(label_font, rect.position + Vector2(4, 14), "N",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+	var center := rect.get_center()
+	var facing := Vector2(0, -1)
+	match _automap_dir:
+		2: facing = Vector2(1, 0)
+		4: facing = Vector2(0, 1)
+		6: facing = Vector2(-1, 0)
+	draw_line(center, center + facing * 9.0, Color.WHITE, 2.0)
+	draw_circle(center, 3.5, Color(1.0, 0.25, 0.25))
+	draw_arc(center, 5.5, 0.0, TAU, 20, Color.WHITE, 1.0)
 var _prev_cells: Array = []
 ## 自キャラの表示名 (PhiCharacter が渡す)。地図行の中から
 ## 自分の行を見分けるのに使う。
@@ -539,14 +803,18 @@ var _glow_tex: Texture2D = null
 ## いるため付けない。影は接地感と、淡い床での分離を助ける。
 ## SHADOW_ALPHA は中心の濃さ、SHADOW_WIDTH_RATIO は絵の幅に
 ## 対する影の幅、SHADOW_HEIGHT_RATIO は影の幅に対する高さ、
-## SHADOW_DROP_RATIO は影の中心を足元から下 (手前) へずらす
-## 割合 (影の高さに対する比)。初期値は絵の下端中心・幅1.0倍・
-## 高さ比0.30 だったが、実機で「奥に寄って小さく見える」との
-## 指摘 (2026-12-04) を受けて拡大・手前寄せした。
+## SHADOW_DROP_RATIO は影の中心を絵の下端 (足の接地点) から
+## ずらす割合 (影の高さに対する比。正が手前、負が奥)。
+## 2026-12-04 の「奥に寄って小さく見える」指摘で拡大・手前
+## 寄せしたが、今度は影の中心が接地点より手前に出て、足元
+## から離れた楕円だけが前に見え、宙に浮いて見える指摘
+## (2026-12-15) を受けた。幅はそのままに高さを少し潰し、
+## 中心を接地点よりわずかに奥へ戻して、楕円の大半が足の
+## 後ろ・真下に収まり、手前には薄い縁だけが出る形にした。
 const SHADOW_ALPHA := 0.60
 const SHADOW_WIDTH_RATIO := 1.25
-const SHADOW_HEIGHT_RATIO := 0.40
-const SHADOW_DROP_RATIO := 0.25
+const SHADOW_HEIGHT_RATIO := 0.35
+const SHADOW_DROP_RATIO := -0.20
 var _shadow_tex: Texture2D = null
 
 ## 地図がまだ届いていない間に地図欄へ出すタイトルロゴ。
@@ -1203,19 +1471,22 @@ func _draw_pets_row(chars: Array, cells: Array, dims: Vector2i, z: float, row: i
 		if char_pass_wh(fake, cells, dims.x, dims.y, dy) != row:
 			continue
 		var po := Vector2(0.0, dy * z)
+		var ground_po := po
 		if _pet_hop_at.has(nm):
 			# セル移動に合わせたホップを、地形の高さずれの
-			# 上に乗せる。
+			# 上に乗せる。影は地面に残すため ground_po には
+			# ホップを乗せない。
 			po.y += pet_hop_offset(_now() - float(_pet_hop_at[nm])) * z
 		if cell == owner_cell:
 			# 主人の足元では、そのまま重ねると姿が隠れてしまう
 			# ため、少し左下にずらして後ろから覗かせる。
 			po += Vector2(-9.0, 3.0) * z
+			ground_po += Vector2(-9.0, 3.0) * z
 		_draw_pet_sprite(type_id, str(pos[1]), cell, z,
-			po, int(pet.get("active", 1)))
+			po, int(pet.get("active", 1)), ground_po)
 
 
-func _draw_pet_sprite(type_id: String, dir: String, cell: Vector2i, z: float, po: Vector2, active: int) -> void:
+func _draw_pet_sprite(type_id: String, dir: String, cell: Vector2i, z: float, po: Vector2, active: int, ground_po := Vector2.ZERO) -> void:
 	## ペット1コマを描く。足元の置き方はキャラと同じ
 	## (下端が CHARA_FOOT に合う)。休止中は薄くする。
 	var src := Rect2(dir_to_row(dir) * PET_CELL,
@@ -1224,8 +1495,10 @@ func _draw_pet_sprite(type_id: String, dir: String, cell: Vector2i, z: float, po
 	var base_y := cell.y * CHIP_SIZE + (CHIP_SIZE - PET_CELL) / 2 - CHARA_Y_ABOVE_FLOOR + MAP_TOP
 	var bob := pet_idle_bob(active, _anim_frame)
 	var modulate := Color(1, 1, 1, 1.0) if active != 0 else Color(1, 1, 1, 0.55)
-	# 足元の影は bob と同じ式で y を決め、本体に追随させる。
-	_draw_chara_shadow(base_x, base_y + bob, PET_CELL, PET_CELL, z, po, modulate.a)
+	# 足元の影は地面に残す。bob やホップで本体が浮く間も
+	# 影まで一緒に浮くと接地感が消えるため、影の y と
+	# ground_po には浮き上がり分を乗せない。
+	_draw_chara_shadow(base_x, base_y, PET_CELL, PET_CELL, z, ground_po, modulate.a)
 	draw_texture_rect_region(_pet_tex,
 		Rect2(base_x * z + po.x, (base_y + bob) * z + po.y, PET_CELL * z, PET_CELL * z),
 		src, modulate)
@@ -2271,6 +2544,8 @@ func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Var
 			continue
 		_draw_item(cell, col, row, z,
 			-RELIEF_STEP * int(rheights[col]) if relief[col] else 0)
+	# 4. 境界通行 (崖面ストリップ・柵)。キャラより前に描く。
+	_draw_edges_row(cells, dims, z, row)
 
 
 func _draw() -> void:
@@ -2373,6 +2648,8 @@ func _draw() -> void:
 			draw_line(from, to, Color(1, 1, 1, 0.55), 2.0)
 			draw_circle(to, 4.0, Color(1, 1, 1, 0.55))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# 7.5 オートマッピングの縮小マップ (右上)。FX より下。
+	_draw_automap()
 	# 8. DM 演出拡張 (FX) のオーバーレイ (暗転→発光→画像→文字→
 	# ワイプの順。ワイプが最前面)。
 	_draw_fx_overlays()
@@ -2493,9 +2770,10 @@ func _draw_item(cell: Dictionary, col: int, row: int, z: float, dy_px: int = 0) 
 
 static func chara_shadow_rect(base_x: float, base_y: float, dw: float, dh: float) -> Rect2:
 	## 足元の影の矩形 (拡大前のマップ座標、第146段)。中心は
-	## スプライト下端中央から影の高さの SHADOW_DROP_RATIO 分だけ
-	## 下 (手前)。幅はスプライト幅の SHADOW_WIDTH_RATIO 倍、
-	## 高さは幅の SHADOW_HEIGHT_RATIO 倍。
+	## スプライト下端中央 (足の接地点) から影の高さの
+	## SHADOW_DROP_RATIO 分だけずらす (現在は負なので奥)。
+	## 幅はスプライト幅の SHADOW_WIDTH_RATIO 倍、高さは幅の
+	## SHADOW_HEIGHT_RATIO 倍。
 	var w := dw * SHADOW_WIDTH_RATIO
 	var h := w * SHADOW_HEIGHT_RATIO
 	var cx := base_x + dw * 0.5

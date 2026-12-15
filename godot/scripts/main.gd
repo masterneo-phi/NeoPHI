@@ -56,6 +56,8 @@ var _scroll_popup: PopupMenu = null
 var _scroll_item := -1
 var _smooth_popup: PopupMenu = null
 var _smooth_item := -1
+var _automap_popup: PopupMenu = null
+var _automap_item := -1
 var _disp_magic_popup: PopupMenu = null
 var _disp_magic_item := -1
 var _log_image_popup: PopupMenu = null
@@ -203,6 +205,7 @@ var _mm_text_value := ""
 var _mm_text_integer := false
 var _image_window: Window = null
 var _eagle_window: PhiEagleWindow = null
+var _automap_window: PhiAutomapWindow = null
 var _medit_window: PhiMEditWindow = null
 var _medit_tab: PhiCharacter = null
 var _sound_test_window: PhiSoundTestWindow = null
@@ -431,6 +434,10 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_smooth_popup = popup
 				_smooth_item = popup.get_item_index(item_id)
+			elif action_name == "AutoMap":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_automap_popup = popup
+				_automap_item = popup.get_item_index(item_id)
 			elif action_name == "Loud":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_loud_popup = popup
@@ -1320,6 +1327,8 @@ func _update_action_states() -> void:
 		_scroll_popup.set_item_checked(_scroll_item, _config.scroll_stop)
 	if _smooth_popup != null and _smooth_item >= 0:
 		_smooth_popup.set_item_checked(_smooth_item, _config.smooth_scroll)
+	if _automap_popup != null and _automap_item >= 0:
+		_automap_popup.set_item_checked(_automap_item, _config.automap)
 	if _loud_popup != null and _loud_item >= 0:
 		_loud_popup.set_item_checked(_loud_item, loud)
 	if _disp_magic_popup != null and _disp_magic_item >= 0:
@@ -2022,7 +2031,11 @@ func _bind_appraisal_window(window: PhiAppraisalWindow) -> void:
 	tab.flush_appraisal()
 	window.bind(tab.appraisal_owner_name(),
 		Callable(tab, "appraisal_entries"),
-		Callable(tab, "appraisal_remove"))
+		Callable(tab, "appraisal_remove"),
+		Callable(tab, "appraisal_set_note"),
+		Callable(tab, "appraisal_import"),
+		Callable(tab, "appraisal_export"),
+		Callable(tab, "appraisal_export_philly"))
 
 
 func _on_tab_appraisal_changed(tab: PhiCharacter) -> void:
@@ -2045,6 +2058,24 @@ func _mapset_names() -> Array[String]:
 				out.append(base)
 	out.sort()
 	return out
+
+
+func _show_automap_list() -> void:
+	## マッピング一覧窓 (表示、第150段)。窓は使い回す。
+	if _automap_window == null:
+		_automap_window = PhiAutomapWindow.new()
+		_automap_window.theme = _dialog_theme()
+		_automap_window.transparent = true
+		_automap_window.title_font = _bold_font
+		_automap_window.body_font = _font
+		add_child(_automap_window)
+	_automap_window.title_size = _title_font_size()
+	_automap_window.body_size = _dialog_body_size()
+	_automap_window.apply_fonts()
+	var tab := _active_tab()
+	var current: Dictionary = tab.automap_current() if tab != null else {}
+	_automap_window.show_list(str(current.get("key", "")),
+		current.get("segment", null), current.get("pos", Vector2i.ZERO))
 
 
 func _show_chip_viewer() -> void:
@@ -2250,6 +2281,7 @@ func _do_action(action_name: String) -> void:
 			_load_sound_data()
 			for t in _tabs:
 				t.apply_scroll_stop()
+				t.apply_automap()
 			_update_action_states()
 			if tab != null:
 				_apply_tab_bgm(tab)
@@ -2286,6 +2318,15 @@ func _do_action(action_name: String) -> void:
 				t.apply_scroll_stop()
 			_update_action_states()
 			_save_config()
+		"automap-toggle":
+			# オートマッピング (第150段)。off でも記録は続ける。
+			_config.automap = not _config.automap
+			for t in _tabs:
+				t.apply_automap()
+			_update_action_states()
+			_save_config()
+		"automap-list":
+			_show_automap_list()
 		"smooth-scroll-toggle":
 			# スムーズマップスクロール (第65段)。北固定の時だけ
 			# MapView 側で効く。外すと従来どおり切り替わる。

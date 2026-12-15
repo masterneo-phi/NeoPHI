@@ -374,6 +374,12 @@ func feed(raw: PackedByteArray) -> Array[Dictionary]:
 		if _starts_with_bytes(raw, "#m121 H"):
 			_parse_mx_h(raw, 11, 8)
 			return []
+		if _starts_with_bytes(raw, "#m57 E"):
+			_parse_mx_e(raw, 7, 7)
+			return []
+		if _starts_with_bytes(raw, "#m121 E"):
+			_parse_mx_e(raw, 11, 8)
+			return []
 		if _starts_with_bytes(raw, "#map M"):
 			_parse_map_m(raw)
 			return []
@@ -755,6 +761,15 @@ func _parse_fx(text: String) -> Variant:
 			if bgm_arg != "off" and not bgm_arg.contains("."):
 				bgm_arg += ".mid"
 			return {"type": "fx", "kind": "bgm", "name": bgm_arg}
+		"scene":
+			# 幻影ビュー (第152段)。`scene on` で幻影中、
+			# `scene off` で解除。それ以外は読めない形として捨てる。
+			var scene_arg := args.strip_edges()
+			if scene_arg == "on":
+				return {"type": "fx", "kind": "scene", "on": true}
+			if scene_arg == "off":
+				return {"type": "fx", "kind": "scene", "on": false}
+			return null
 		"clear":
 			return {"type": "fx", "kind": "clear"}
 	return null
@@ -979,6 +994,44 @@ func _parse_mx_h(raw: PackedByteArray, size: int, offset: int) -> void:
 		var h := height_for_marker(raw[offset + i])
 		if h != 0:
 			(cells[i] as Dictionary)["height"] = h
+
+
+static func edge_code_for_marker(marker: int, axis: int) -> int:
+	## 境界行の1文字 → 境界コード (MapView.EDGE_* と同じ値)。
+	## axis 0 = 画面右境界、1 = 画面下境界。一方通行崖は
+	## 通れる向きが矢印で来る ('>' '<' / 'v' '^')。
+	match marker:
+		0x3D: return MapView.EDGE_CLIFF       # =
+		0x66: return MapView.EDGE_FENCE       # f
+		0x2E: return MapView.EDGE_MONSTER     # .
+		0x21: return MapView.EDGE_INTELLIGENT # !
+		0x61: return MapView.EDGE_ASTRAL      # a
+		0x3E: return MapView.EDGE_CLIFF | MapView.EDGE_ONEWAY_FWD  # >
+		0x76: return MapView.EDGE_CLIFF | MapView.EDGE_ONEWAY_FWD  # v
+		0x3C: return MapView.EDGE_CLIFF | MapView.EDGE_ONEWAY_BACK # <
+		0x5E: return MapView.EDGE_CLIFF | MapView.EDGE_ONEWAY_BACK # ^
+	return 0
+
+
+func _parse_mx_e(raw: PackedByteArray, size: int, offset: int) -> void:
+	## `#m57 E` / `#m121 E` (境界行)。ログイン時に
+	## `#ex-switch edge=1` を申告したときだけ、M 行の直後に
+	## セル数×2文字が届く (画面右境界、画面下境界の順)。
+	## 並びは M 行と同一順で、保留中のセルへ書き込む。
+	## 境界の無いセルにも 0 を入れる (オートマッピングが
+	## 「境界が消えた」事を記録へ反映できるように)。
+	## M 行が無い・大きさが違う場合は捨てる。
+	if _map_cells == null or _map_size != size:
+		return
+	var cells: Array = _map_cells
+	var count := mini(size * size, cells.size())
+	count = mini(count, (raw.size() - offset) / 2)
+	if count <= 0:
+		return
+	for i in range(count):
+		var cell := cells[i] as Dictionary
+		cell["edge_r"] = edge_code_for_marker(raw[offset + i * 2], 0)
+		cell["edge_d"] = edge_code_for_marker(raw[offset + i * 2 + 1], 1)
 
 
 func _parse_map_m(raw: PackedByteArray) -> void:

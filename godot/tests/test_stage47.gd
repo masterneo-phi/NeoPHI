@@ -30,7 +30,7 @@ const DISPATCH_KINDS := [
 	"unew-panel", "sound-test", "chip-viewer", "chara-viewer", "detect-list", "analyze-list",
 	"say-all-tabs", "autosave-toggle", "log-save", "log-save-dir", "log-html-toggle",
 	"delete-filter-toggle", "image-window", "screenshot",
-	"scroll-toggle", "smooth-scroll-toggle", "disp-magic-toggle", "bgm-toggle", "se-toggle",
+	"scroll-toggle", "smooth-scroll-toggle", "automap-toggle", "automap-list", "disp-magic-toggle", "bgm-toggle", "se-toggle",
 	"master-magic-toggle", "open-config-folder", "update-check",
 	"about", "image-toggle", "ui-style-toggle", "map-align", "layout-to-all-tabs",
 	"v6-bag", "v6-trade", "v6-quests",
