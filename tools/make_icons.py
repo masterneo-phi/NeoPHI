@@ -1088,6 +1088,27 @@ def icon_automap_list():
     return im
 
 
+def icon_automap_size():
+    im, d = canvas()
+    # 縮小マップの枠 + 拡大方向の矢印
+    d.rectangle([2, 4, 15, 17], fill=(248, 236, 196), outline=K)
+    d.line([6, 5, 6, 16], fill=(154, 128, 76))
+    d.line([11, 5, 11, 16], fill=(154, 128, 76))
+    d.polygon([(3, 16), (5, 12), (7, 16)], fill=(96, 176, 80),
+              outline=GREEN_D)
+    for x, y in ((13, 6), (12, 8), (12, 10), (13, 12), (14, 14)):
+        d.point([(x, y)], fill=BLUE)
+    d.ellipse([8, 8, 11, 11], fill=RED, outline=K)
+    d.point([(9, 9)], fill=WHITE)
+    # 右上へ広げる矢印
+    d.line([11, 9, 16, 4], fill=RED_D, width=2)
+    d.polygon([(12, 2), (18, 2), (18, 8), (16, 6), (14, 4)],
+              fill=RED, outline=K)
+    d.line([2, 18, 15, 18], fill=STEEL_D)
+    d.line([16, 5, 16, 17], fill=STEEL_D)
+    return im
+
+
 def icon_log_save_html():
     im, d = canvas()
     # ログのページ + HTML の山括弧
@@ -1177,6 +1198,7 @@ ICONS = {
     "V6Trade": ("V6Trade.bmp", icon_v6_trade),
     "V6Quests": ("V6Quests.bmp", icon_v6_quests),
     "AutoMap": ("AutoMap.bmp", icon_automap),
+    "AutoMapSize": ("AutoMapSize.bmp", icon_automap_size),
     "AutoMapList": ("AutoMapList.bmp", icon_automap_list),
     "LogSaveHtml": ("LogSaveHtml.bmp", icon_log_save_html),
 }
@@ -1199,7 +1221,7 @@ NEW_INDEX_ACTIONS = [
     "UiStyleFloat", "MapAlignCenter", "MapAlignLeft", "MapAlignRight",
     "LayoutToAllTabs",
     "V6Bag", "V6Trade", "V6Quests",
-    "AutoMap", "AutoMapList", "LogSaveHtml",
+    "AutoMap", "AutoMapSize", "AutoMapList", "LogSaveHtml",
 ]
 
 # 既存の BMP を別名で使うアクション (Index.txt に行だけ足す)
