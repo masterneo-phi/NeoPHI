@@ -770,8 +770,90 @@ func _parse_fx(text: String) -> Variant:
 			if scene_arg == "off":
 				return {"type": "fx", "kind": "scene", "on": false}
 			return null
+		"tod":
+			# 時間帯 (第156段)。サーバがそのプレイヤーの実効
+			# モードだけを送り、境界の切替はクライアントが
+			# 固定スケジュールで判定する。形は固定プロトコル:
+			#   tod auto <sec_of_day> <fade_ms>
+			#   tod off <fade_ms>
+			#   tod fixed <morning|day|evening|night> <fade_ms>
+			#   tod flow <sec_of_day> <elapsed_ms> <dur_ms>
+			#            <auto|hold> <phase1> <phase2> [...]
+			#   tod clock <sec_of_day> <fade_ms>
+			# 読めない形・未知のモード/フェーズは捨てる。
+			return _parse_fx_tod(args)
 		"clear":
 			return {"type": "fx", "kind": "clear"}
+	return null
+
+
+static func _tod_phase_ok(phase: String) -> bool:
+	return phase in ["morning", "day", "evening", "night"]
+
+
+func _parse_fx_tod(args: String) -> Variant:
+	## `#fx tod ...` の引数部をイベントにする。数値は範囲外を
+	## 丸めるのではなく、時刻として読めないものは捨てる。
+	## fade / dur / elapsed は負を捨て、上限で丸める (暴走防止)。
+	var p := _split_ws(args)
+	if p.is_empty():
+		return null
+	var mode := p[0]
+	match mode:
+		"auto", "clock":
+			if p.size() != 3:
+				return null
+			var sec_v: Variant = _py_int(p[1])
+			var fade_v: Variant = _py_int(p[2])
+			if sec_v == null or fade_v == null:
+				return null
+			var sec := int(sec_v)
+			if sec < 0 or sec > 86400 or int(fade_v) < 0:
+				return null
+			return {"type": "fx", "kind": "tod", "mode": mode,
+				"sec": sec % 86400,
+				"fade": clampi(int(fade_v), 0, 600000)}
+		"off":
+			if p.size() != 2:
+				return null
+			var fade_v: Variant = _py_int(p[1])
+			if fade_v == null or int(fade_v) < 0:
+				return null
+			return {"type": "fx", "kind": "tod", "mode": "off",
+				"fade": clampi(int(fade_v), 0, 600000)}
+		"fixed":
+			if p.size() != 3 or not _tod_phase_ok(p[1]):
+				return null
+			var fade_v: Variant = _py_int(p[2])
+			if fade_v == null or int(fade_v) < 0:
+				return null
+			return {"type": "fx", "kind": "tod", "mode": "fixed",
+				"phase": p[1],
+				"fade": clampi(int(fade_v), 0, 600000)}
+		"flow":
+			if p.size() < 7:
+				return null
+			var sec_v: Variant = _py_int(p[1])
+			var elapsed_v: Variant = _py_int(p[2])
+			var dur_v: Variant = _py_int(p[3])
+			if sec_v == null or elapsed_v == null or dur_v == null:
+				return null
+			var sec := int(sec_v)
+			if sec < 0 or sec > 86400 or int(elapsed_v) < 0 \
+					or int(dur_v) < 0:
+				return null
+			if p[4] != "auto" and p[4] != "hold":
+				return null
+			var phases: Array[String] = []
+			for i in range(5, p.size()):
+				if not _tod_phase_ok(p[i]):
+					return null
+				phases.append(p[i])
+			return {"type": "fx", "kind": "tod", "mode": "flow",
+				"sec": sec % 86400,
+				"elapsed": clampi(int(elapsed_v), 0, 86400000),
+				"dur": clampi(int(dur_v), 0, 86400000),
+				"then": p[4], "phases": phases}
 	return null
 
 

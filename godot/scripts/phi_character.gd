@@ -2962,11 +2962,15 @@ func _reset_map_state() -> void:
 	_world = ""
 	_area = ""
 	# 幻影ビューは前の世界の演出なので持ち越さない (第152段)。
-	# 世界が変わったら pet/job/big/edge/scene の再申告も
+	# 世界が変わったら pet/job/big/edge/scene/tod の再申告も
 	# 最初の地図でやり直す (ログイン申告時点ではキャラが
 	# 盤面に居らず空振りするため)。
 	_scene_phantom = false
 	_ex_redeclared = false
+	# 時間帯も前の世界の判定なので持ち越さない (第156段)。
+	# 再申告 (tod=1) で移動先サーバから送り直される。
+	if map_view != null:
+		map_view.reset_tod()
 	apply_automap()
 	_automap.reset()
 	if map_view != null:
@@ -3202,6 +3206,9 @@ func _on_session_closed() -> void:
 	# 幻影ビュー中でも切断で解除する (第152段)。再接続先で
 	# 記録・縮小マップ・自分合成が止まったままにならないよう。
 	_set_scene_phantom(false)
+	# 時間帯も切断で昼 (無色) へ戻す (第156段)。
+	if map_view != null:
+		map_view.reset_tod()
 	_clear_pet_job()
 	_hide_list_overlay()
 	_v6_bag = []
@@ -3415,6 +3422,7 @@ func _on_event(event: Dictionary) -> void:
 				session.send_line("#ex-switch big=1")
 				session.send_line("#ex-switch edge=1")
 				session.send_line("#ex-switch scene=1")
+				session.send_line("#ex-switch tod=1")
 			_resolve_bump_watch(event)
 			_learn_self_gra(event)
 			if int(event.get("size", 7)) == 5:
@@ -4660,6 +4668,10 @@ func _handle_fx(ev: Dictionary) -> void:
 	match str(ev.get("kind", "")):
 		"scene":
 			_set_scene_phantom(bool(ev.get("on", false)))
+		"tod":
+			# 時間帯 (第156段)。色調は MapView が持つ。幻影中も
+			# サーバがカメラ先で判定したモードが来るので素通し。
+			map_view.apply_fx(ev)
 		"se":
 			_fx_play_se(ev)
 		"bgm":

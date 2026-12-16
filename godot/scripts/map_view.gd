@@ -145,7 +145,7 @@ static func edge_color(code: int) -> Color:
 
 
 func _edge_rect(x: float, y: float, w: float, h: float, z: float, col: Color) -> void:
-	draw_rect(Rect2(x * z, y * z, w * z, h * z), col)
+	draw_rect(Rect2(x * z, y * z, w * z, h * z), _tod_tint(col))
 
 
 func _draw_edges_row(cells: Array, dims: Vector2i, z: float, row: int) -> void:
@@ -210,11 +210,11 @@ func _draw_edge_h(code: int, col: int, boundary_row: int, z: float, h_north: int
 		if code & EDGE_ONEWAY_FWD:
 			draw_colored_polygon(PackedVector2Array([
 				Vector2(x + 13, y + 4) * z, Vector2(x + 19, y + 4) * z,
-				Vector2(x + 16, y + 10) * z]), Color(0.95, 0.9, 0.75))
+				Vector2(x + 16, y + 10) * z]), _tod_tint(Color(0.95, 0.9, 0.75)))
 		elif code & EDGE_ONEWAY_BACK:
 			draw_colored_polygon(PackedVector2Array([
 				Vector2(x + 13, y + 10) * z, Vector2(x + 19, y + 10) * z,
-				Vector2(x + 16, y + 4) * z]), Color(0.95, 0.9, 0.75))
+				Vector2(x + 16, y + 4) * z]), _tod_tint(Color(0.95, 0.9, 0.75)))
 	elif kind == EDGE_ASTRAL:
 		_edge_rect(x, y - 2, 32, 4, z, Color(0.55, 0.9, 1.0, 0.45))
 		_edge_rect(x, y - 1, 32, 1, z, Color(0.9, 1.0, 1.0, 0.8))
@@ -256,11 +256,11 @@ func _draw_edge_v(code: int, boundary_col: int, row: int, z: float, h_west: int,
 		if code & EDGE_ONEWAY_FWD:
 			draw_colored_polygon(PackedVector2Array([
 				Vector2(x + 1, y + 13) * z, Vector2(x + 1, y + 19) * z,
-				Vector2(x + 7, y + 16) * z]), Color(0.95, 0.9, 0.75))
+				Vector2(x + 7, y + 16) * z]), _tod_tint(Color(0.95, 0.9, 0.75)))
 		elif code & EDGE_ONEWAY_BACK:
 			draw_colored_polygon(PackedVector2Array([
 				Vector2(x + 7, y + 13) * z, Vector2(x + 7, y + 19) * z,
-				Vector2(x + 1, y + 16) * z]), Color(0.95, 0.9, 0.75))
+				Vector2(x + 1, y + 16) * z]), _tod_tint(Color(0.95, 0.9, 0.75)))
 	elif kind == EDGE_ASTRAL:
 		_edge_rect(x - 2, y, 4, 32, z, Color(0.55, 0.9, 1.0, 0.45))
 		_edge_rect(x - 1, y, 1, 32, z, Color(0.9, 1.0, 1.0, 0.8))
@@ -834,6 +834,32 @@ var _fx_img := {}
 var _fx_shake_until := 0.0
 var _fx_shake_amp := 0.0
 var _glow_tex: Texture2D = null
+## 時間帯 (第156段)。サーバの `#fx tod ...` で届く実効モード。
+## 空 = 色調なし (昼)。色調は地形・キャラ・オブジェ・アイテム・
+## ペット・境界描画への乗算だけで、名前ラベル・コンパス・
+## オートマッピング縮小マップ・FX オーバーレイには掛けない。
+## 幻影ビュー中もサーバがカメラ先で判定したモードが来るので、
+## 受けたモードをそのまま表示する。切断・世界移動で
+## reset_tod() され、再申告でサーバから送り直される。
+var _tod := {}
+## 今回の _draw で使う乗算色 (_draw の頭で tod_color_at から)。
+var _tod_draw_color := Color.WHITE
+## フェーズごとの乗算色。朝は R0.94 G1.00 B1.10 × 明るさ0.84
+## (彩度0.62) の乗算近似、夜は R0.34 G0.46 B0.78 × 明るさ0.68
+## の近似 (ユーザーが「夜をもっと暗く」と指定した版)。彩度低下
+## そのものは、ラベル等を巻き込まずに掛ける手段が無いため
+## 乗算近似で表す。夕の R は 1 を超える (乗算で赤だけ増やす)。
+const TOD_PHASE_COLORS := {
+	"morning": Color(0.79, 0.84, 0.92),
+	"day": Color(1.0, 1.0, 1.0),
+	"evening": Color(1.03, 0.72, 0.51),
+	"night": Color(0.23, 0.31, 0.53),
+}
+## 固定スケジュールの境界 (PHI 世界時計の0時からの秒):
+## 朝06:00 / 昼09:00 / 夕16:00 / 夜19:00。境界は前後30秒ずつ
+## 合計60秒かけてクロスフェードする。
+const TOD_BOUNDARIES := [21600.0, 32400.0, 57600.0, 68400.0]
+const TOD_BOUNDARY_FADE := 60.0
 ## キャラの足元の影 (第146段)。試作 B 案の「足元の柔らかい影」
 ## だけを全キャラ (ペット含む) へ付ける。輪郭は元グラに描かれて
 ## いるため付けない。影は接地感と、淡い床での分離を助ける。
@@ -1537,7 +1563,7 @@ func _draw_pet_sprite(type_id: String, dir: String, cell: Vector2i, z: float, po
 	_draw_chara_shadow(base_x, base_y, PET_CELL, PET_CELL, z, ground_po, modulate.a)
 	draw_texture_rect_region(_pet_tex,
 		Rect2(base_x * z + po.x, (base_y + bob) * z + po.y, PET_CELL * z, PET_CELL * z),
-		src, modulate)
+		src, _tod_tint(modulate))
 
 
 func debug_pet_state() -> Dictionary:
@@ -1913,7 +1939,7 @@ func _draw_cell_image(tex: Texture2D, col: int, row: int, z: float, dy_px: int =
 	var dx := col * CHIP_SIZE * z
 	var dy := (row * CHIP_SIZE - (CHIP_HEIGHT - CHIP_SIZE) + MAP_TOP + dy_px) * z
 	draw_texture_rect_region(tex, Rect2(dx, dy, CHIP_SIZE * z, CHIP_HEIGHT * z),
-		Rect2(0, 0, CHIP_SIZE, CHIP_HEIGHT))
+		Rect2(0, 0, CHIP_SIZE, CHIP_HEIGHT), _tod_draw_color)
 
 
 ## テスト用: 起伏キャッシュの大きさ。
@@ -2548,12 +2574,12 @@ func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Var
 					var qtex := _toned_chip_texture(sheet, int(hit[0]), int(rheights[col]))
 					var qrect := Rect2((q & 1) * half,
 						(CHIP_HEIGHT - CHIP_SIZE) + ((q >> 1) & 1) * half, half, half)
-					draw_texture_rect_region(qtex, Rect2(dx, dy, half * z, half * z), qrect)
+					draw_texture_rect_region(qtex, Rect2(dx, dy, half * z, half * z), qrect, _tod_draw_color)
 					continue
 				var rect := chip_quarter_src_rect(hit[0], hit[1])
 				if rect.size.x <= 0:
 					continue
-				draw_texture_rect_region(sheet, Rect2(dx, dy, half * z, half * z), rect)
+				draw_texture_rect_region(sheet, Rect2(dx, dy, half * z, half * z), rect, _tod_draw_color)
 	# 2. 看板overlay
 	for col in range(dims.x):
 		var idx := row * dims.x + col
@@ -2592,6 +2618,10 @@ func _draw() -> void:
 	var cells: Array = _event.get("cells", [])
 	var chars: Array = _event.get("chars", [])
 	var z := float(zoom)
+	# 時間帯の乗算色 (第156段)。地形・キャラ・オブジェ・
+	# アイテム・ペット・境界描画だけに掛け、ラベル・縮小
+	# マップ・FX オーバーレイには掛けない。
+	_tod_draw_color = tod_color_at(_now())
 	# 割り当てより小さく描けるときは中央に寄せる。揺れは全体に掛けます。
 	# 配置は整数ピクセルに丸める。小数位置だと線形補間でチップの
 	# 端が隣の絵と混ざり、セルの境に黒い線が出ることがある。
@@ -2765,7 +2795,7 @@ func _draw_chip(tex: Texture2D, index: int, col: int, row: int, z: float) -> voi
 	var overhang := CHIP_HEIGHT - CHIP_SIZE
 	var dx := col * CHIP_SIZE * z
 	var dy := (row * CHIP_SIZE - overhang + MAP_TOP) * z
-	draw_texture_rect_region(tex, Rect2(dx, dy, rect.size.x * z, rect.size.y * z), rect)
+	draw_texture_rect_region(tex, Rect2(dx, dy, rect.size.x * z, rect.size.y * z), rect, _tod_draw_color)
 
 
 func _fallback_cell(cell: Dictionary, col: int, row: int, z: float) -> void:
@@ -2776,7 +2806,7 @@ func _fallback_cell(cell: Dictionary, col: int, row: int, z: float) -> void:
 		# 絵が無いセルの代用色にも段の色調だけは付ける。
 		var f := float(RELIEF_TONES.get(h, 1.0))
 		color = Color(minf(color.r * f, 1.0), minf(color.g * f, 1.0), minf(color.b * f, 1.0), color.a)
-	draw_rect(Rect2(col * CHIP_SIZE * z, (row * CHIP_SIZE + MAP_TOP) * z, CHIP_SIZE * z, CHIP_SIZE * z), color)
+	draw_rect(Rect2(col * CHIP_SIZE * z, (row * CHIP_SIZE + MAP_TOP) * z, CHIP_SIZE * z, CHIP_SIZE * z), _tod_tint(color))
 
 
 func _board_chip_index(chip_byte: int) -> int:
@@ -2788,7 +2818,7 @@ func _draw_item(cell: Dictionary, col: int, row: int, z: float, dy_px: int = 0) 
 	var dst_x := col * CHIP_SIZE
 	var dst_y := row * CHIP_SIZE + MAP_TOP + dy_px
 	if _items_tex == null:
-		draw_rect(Rect2((dst_x + 8) * z, (dst_y + 8) * z, 16 * z, 16 * z), Color(1.0, 1.0, 0.78))
+		draw_rect(Rect2((dst_x + 8) * z, (dst_y + 8) * z, 16 * z, 16 * z), _tod_tint(Color(1.0, 1.0, 0.78)))
 		return
 	var s := ITEM_SPRITE_SIZE
 	var src_x := no * s
@@ -2797,11 +2827,11 @@ func _draw_item(cell: Dictionary, col: int, row: int, z: float, dy_px: int = 0) 
 		var src_y := 5 if no == 5 or no == 6 else 0
 		draw_texture_rect_region(_items_tex,
 			Rect2(dst_x * z, draw_y * z, s * z, ITEM_CLIP_H * z),
-			Rect2(src_x, src_y, s, ITEM_CLIP_H))
+			Rect2(src_x, src_y, s, ITEM_CLIP_H), _tod_draw_color)
 	else:
 		draw_texture_rect_region(_items_tex,
 			Rect2(dst_x * z, draw_y * z, s * z, s * z),
-			Rect2(src_x, 0, s, s))
+			Rect2(src_x, 0, s, s), _tod_draw_color)
 
 
 static func chara_shadow_rect(base_x: float, base_y: float, dw: float, dh: float) -> Rect2:
@@ -2846,7 +2876,7 @@ func _draw_chara(ch: Dictionary, dx: int, z: float, tex_override: Texture2D = nu
 		tex = assets.chara(str(ch.get("name", "")), str(ch.get("gra", "")), int(ch.get("default", 0)))
 	if tex == null:
 		_draw_chara_shadow(base_x, base_y, dw, dh, z, po, modulate.a)
-		draw_rect(Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), Color.YELLOW)
+		draw_rect(Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), _tod_tint(Color.YELLOW))
 		_draw_placeholder_initial(ch, base_x, base_y, int(dw), int(dh), z)
 		return
 	var magnify: Variant = ch.get("magnify")
@@ -2854,10 +2884,10 @@ func _draw_chara(ch: Dictionary, dx: int, z: float, tex_override: Texture2D = nu
 		var m: Dictionary = magnify
 		var d := _magnified_dst(base_x, base_y, m)
 		_draw_chara_shadow(d[0], d[1], d[2], d[3], z, po, modulate.a)
-		draw_texture_rect_region(tex, Rect2(d[0] * z + po.x, d[1] * z + po.y, d[2] * z, d[3] * z), rect, modulate)
+		draw_texture_rect_region(tex, Rect2(d[0] * z + po.x, d[1] * z + po.y, d[2] * z, d[3] * z), rect, _tod_tint(modulate))
 		return
 	_draw_chara_shadow(base_x, base_y, dw, dh, z, po, modulate.a)
-	draw_texture_rect_region(tex, Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), rect, modulate)
+	draw_texture_rect_region(tex, Rect2(base_x * z + po.x, base_y * z + po.y, dw * z, dh * z), rect, _tod_tint(modulate))
 
 
 func _magnified_dst(base_x: int, base_y: int, m: Dictionary) -> Array[int]:
@@ -2899,6 +2929,203 @@ func _draw_state_icon(ch: Dictionary, dx: int, z: float, under: bool, po := Vect
 	else:
 		# 絵が無ければ小さな枠で代用する
 		draw_rect(Rect2(ix + 6.0 * z, iy + 6.0 * z, 20.0 * z, 20.0 * z), Color(1, 1, 1, 0.25), false, maxf(1.0, z))
+
+
+# -- 時間帯 (第156段) ---------------------------------------------------
+# 時刻計算は状態辞書と単調時計の秒だけから決まる純関数に切り出す。
+# 状態辞書の形 (apply_tod が作る):
+#   mode: "off" | "fixed" | "auto" | "clock" | "flow"
+#   phase: fixed のフェーズ名
+#   sec: 受信時点の sec_of_day (auto/clock/flow の基準)
+#   anchor: 受信時点の単調時計 (秒)。外挿は sec + (now - anchor)
+#   fade_from / fade_started / fade_dur: 受信時の色から目標色への
+#     フェード (flow では使わない。開始色はフェーズ列の先頭)
+#   phases / flow_started / flow_dur / then: flow のフェーズ列と
+#     進行 (flow_started は elapsed を差し引いた開始時刻)
+
+static func tod_phase_at(sec_of_day: float) -> String:
+	## 固定スケジュールで sec_of_day のフェーズを返す。
+	var sec := fposmod(sec_of_day, 86400.0)
+	if sec < 21600.0:
+		return "night"
+	if sec < 32400.0:
+		return "morning"
+	if sec < 57600.0:
+		return "day"
+	if sec < 68400.0:
+		return "evening"
+	return "night"
+
+
+static func tod_phase_color(phase: String) -> Color:
+	return TOD_PHASE_COLORS.get(phase, Color.WHITE)
+
+
+static func _tod_smooth(t: float) -> float:
+	var x := clampf(t, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
+
+
+static func tod_lerp_color(a: Color, b: Color, t: float) -> Color:
+	## 両端で滑らかに止まる補間 (フェード・クロスフェード共通)。
+	var s := _tod_smooth(t)
+	return Color(lerpf(a.r, b.r, s), lerpf(a.g, b.g, s),
+		lerpf(a.b, b.b, s), lerpf(a.a, b.a, s))
+
+
+static func tod_auto_color(sec_of_day: float) -> Color:
+	## auto の色。境界の前後30秒 (合計60秒) は前後のフェーズ色を
+	## クロスフェードし、それ以外はフェーズ色そのもの。現在時刻
+	## から直接導出するので、タブが寝て復帰しても正しくなる。
+	var sec := fposmod(sec_of_day, 86400.0)
+	for b in TOD_BOUNDARIES:
+		var diff: float = sec - float(b)
+		if diff > 43200.0:
+			diff -= 86400.0
+		elif diff < -43200.0:
+			diff += 86400.0
+		if absf(diff) <= TOD_BOUNDARY_FADE * 0.5:
+			var prev := tod_phase_color(tod_phase_at(float(b) - 1.0))
+			var next := tod_phase_color(tod_phase_at(float(b) + 1.0))
+			return tod_lerp_color(prev, next,
+				(diff + TOD_BOUNDARY_FADE * 0.5) / TOD_BOUNDARY_FADE)
+	return tod_phase_color(tod_phase_at(sec))
+
+
+static func tod_in_boundary_window(sec_of_day: float) -> bool:
+	## 境界クロスフェードの最中か (再描画を続ける判定)。
+	var sec := fposmod(sec_of_day, 86400.0)
+	for b in TOD_BOUNDARIES:
+		var diff: float = absf(sec - float(b))
+		if diff > 43200.0:
+			diff = 86400.0 - diff
+		if diff <= TOD_BOUNDARY_FADE * 0.5:
+			return true
+	return false
+
+
+static func tod_flow_color(phases: Array, progress: float) -> Color:
+	## フェーズ列を等間隔で順に補間する。progress 0 = 先頭、
+	## 1 = 末尾。中間フェーズでは補間が滑らかに止まる。
+	if phases.is_empty():
+		return Color.WHITE
+	if phases.size() == 1:
+		return tod_phase_color(str(phases[0]))
+	var pos := clampf(progress, 0.0, 1.0) * float(phases.size() - 1)
+	var i := mini(int(floorf(pos)), phases.size() - 2)
+	return tod_lerp_color(tod_phase_color(str(phases[i])),
+		tod_phase_color(str(phases[i + 1])), pos - float(i))
+
+
+static func tod_state_color(state: Dictionary, now: float) -> Color:
+	## 状態と単調時計の秒から、今の乗算色を返す純関数。
+	if state.is_empty():
+		return Color.WHITE
+	var mode := str(state.get("mode", "off"))
+	var target := Color.WHITE
+	match mode:
+		"fixed":
+			target = tod_phase_color(str(state.get("phase", "day")))
+		"auto", "clock":
+			# clock は仮想時計の sec を基準に auto 進行する。
+			target = tod_auto_color(float(state.get("sec", 43200.0))
+				+ now - float(state.get("anchor", now)))
+		"flow":
+			var dur := float(state.get("flow_dur", 0.0))
+			var elapsed := now - float(state.get("flow_started", now))
+			if dur > 0.0 and elapsed < dur:
+				return tod_flow_color(state.get("phases", []),
+					elapsed / dur)
+			if str(state.get("then", "hold")) == "auto":
+				target = tod_auto_color(float(state.get("sec", 43200.0))
+					+ now - float(state.get("anchor", now)))
+			else:
+				var phases: Array = state.get("phases", [])
+				target = tod_phase_color(
+					str(phases[phases.size() - 1])) \
+					if not phases.is_empty() else Color.WHITE
+			return target
+		_:
+			target = Color.WHITE
+	var fade_dur := float(state.get("fade_dur", 0.0))
+	if fade_dur > 0.0:
+		var t := (now - float(state.get("fade_started", now))) / fade_dur
+		if t < 1.0:
+			return tod_lerp_color(
+				state.get("fade_from", Color.WHITE), target, t)
+	return target
+
+
+static func tod_state_needs_redraw(state: Dictionary, now: float) -> bool:
+	## 色が動いている間だけ再描画を続ける判定。フェード中・
+	## flow 進行中・auto の境界クロスフェード中が該当する。
+	## auto で境界から遠い間は色が一定なので描き直さない
+	## (_process が毎フレームここを見て、窓に入ったら再開する)。
+	if state.is_empty():
+		return false
+	var mode := str(state.get("mode", "off"))
+	if mode == "flow":
+		var dur := float(state.get("flow_dur", 0.0))
+		if dur > 0.0 and now - float(state.get("flow_started", now)) < dur:
+			return true
+		if str(state.get("then", "hold")) != "auto":
+			return false
+		return tod_in_boundary_window(float(state.get("sec", 43200.0))
+			+ now - float(state.get("anchor", now)))
+	var fade_dur := float(state.get("fade_dur", 0.0))
+	if fade_dur > 0.0 and now < float(state.get("fade_started", now)) + fade_dur:
+		return true
+	if mode == "auto" or mode == "clock":
+		return tod_in_boundary_window(float(state.get("sec", 43200.0))
+			+ now - float(state.get("anchor", now)))
+	return false
+
+
+func tod_color_at(now: float) -> Color:
+	return tod_state_color(_tod, now)
+
+
+func tod_needs_redraw(now: float) -> bool:
+	return tod_state_needs_redraw(_tod, now)
+
+
+func tod_debug_state() -> Dictionary:
+	return _tod.duplicate()
+
+
+func reset_tod() -> void:
+	## 切断・世界移動で時間帯を昼 (無色) へ戻す。世界移動後は
+	## 再申告でサーバから送り直される。
+	_tod = {}
+	_tod_draw_color = Color.WHITE
+	queue_redraw()
+
+
+func _apply_tod(ev: Dictionary, now: float) -> void:
+	## `#fx tod ...` イベントを時間帯状態へ反映する。fade の
+	## 開始色は受信時点の表示色 (前のモードの途中でも跳ばない)。
+	## flow はフェーズ列の先頭から始まる形が仕様なので fade は
+	## 無く、elapsed ぶん進んだ位置から補間する。
+	var mode := str(ev.get("mode", "off"))
+	var state := {"mode": mode, "anchor": now,
+		"sec": float(int(ev.get("sec", 43200))),
+		"phase": str(ev.get("phase", "day")),
+		"fade_from": tod_color_at(now), "fade_started": now,
+		"fade_dur": int(ev.get("fade", 0)) / 1000.0}
+	if mode == "flow":
+		state["fade_dur"] = 0.0
+		state["phases"] = (ev.get("phases", []) as Array).duplicate()
+		state["flow_started"] = now - int(ev.get("elapsed", 0)) / 1000.0
+		state["flow_dur"] = int(ev.get("dur", 0)) / 1000.0
+		state["then"] = str(ev.get("then", "hold"))
+	_tod = state
+	queue_redraw()
+
+
+func _tod_tint(c: Color) -> Color:
+	## 描画色へ時間帯の乗算色を掛ける (alpha はそのまま)。
+	return Color(c.r * _tod_draw_color.r, c.g * _tod_draw_color.g,
+		c.b * _tod_draw_color.b, c.a)
 
 
 # -- DM 演出拡張 (FX) -------------------------------------------------
@@ -2944,7 +3171,11 @@ func apply_fx(ev: Dictionary) -> void:
 			_fx_shake_until = now + int(ev.get("dur", 0)) / 1000.0
 		"glow":
 			_fx_glow = {"started": now, "dur": int(ev.get("dur", 0)) / 1000.0}
+		"tod":
+			_apply_tod(ev, now)
 		"clear":
+			# 時間帯は一過性の演出ではないので clear では消さない
+			# (解除は tod off / 切断・世界移動の reset_tod)。
 			_fx_texts.clear()
 			_fx_dark = {}
 			_fx_img = {}
@@ -2960,9 +3191,12 @@ func show_fx_image(tex: Texture2D, dur_ms: int) -> void:
 
 
 func _fx_any_active() -> bool:
+	# 時間帯のフェード・境界クロスフェード・flow 進行中も、
+	# 色が動き続けるので再描画を続ける (第156段)。
 	return not _fx_texts.is_empty() or not _fx_dark.is_empty() \
 		or not _fx_wipe.is_empty() or not _fx_glow.is_empty() \
-		or not _fx_img.is_empty() or _now() < _fx_shake_until
+		or not _fx_img.is_empty() or _now() < _fx_shake_until \
+		or tod_needs_redraw(_now())
 
 
 func _fx_prune(now: float) -> void:
