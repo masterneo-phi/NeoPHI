@@ -151,27 +151,26 @@ func _test_hold_pacing() -> void:
 	if tab.input_box.has_focus():
 		tab.input_box.release_focus()
 	var queue: Array = tab.session.get("_send_queue")
-	# (1) タップでは1歩だけ: 押した直後は保留され、離して1歩。
+	# (1) タップでは1歩だけ: 第163段で押した瞬間に送り、
+	# 離しても増えない。
 	tab.clear_held_input()
 	queue.clear()
 	check(tab.handle_key(_key(KEY_UP)), "タップ: 上キーが扱われる")
-	check_eq(queue.size(), 0, "タップ: 押した直後はまだ送らない")
+	check_eq(queue, ["go N"], "タップ: 押した瞬間に1歩")
 	tab.release_held_move(_key(KEY_UP))
-	check_eq(queue, ["go N"], "タップ: 離して1歩だけ")
+	check_eq(queue, ["go N"], "タップ: 離しても増えない")
 	tab._repeat_send_if_ready()
 	tab._repeat_on_map()
 	check_eq(queue.size(), 1, "タップ: 離した後にリピートは出ない")
-	# (2) 初回送信の前は、リピートも保険も出ない。
+	# (2) 押下の1歩の直後は、間隔未経過でリピートも保険も出ない。
 	tab.clear_held_input()
 	queue.clear()
 	check(tab.handle_key(_key(KEY_UP)), "保持: 上キーが扱われる")
+	check_eq(queue, ["go N"], "保持: 押下で初回送信")
 	tab._repeat_send_if_ready()
 	tab._repeat_fallback_tick()
-	check_eq(queue.size(), 0, "保持: 初回送信前はリピートも保険も出ない")
+	check_eq(queue.size(), 1, "保持: 間隔未経過ではリピートも保険も出ない")
 	# (3) 初回送信がペーシング起点になり、間隔1回分で始まる。
-	tab.set("_held_step_pending_until", 1)
-	tab._held_step_pending_tick()
-	check_eq(queue, ["go N"], "保持: 期限で初回送信")
 	check(int(tab.get("_last_repeat_send")) > 0, "保持: 初回送信が起点に記録される")
 	tab._repeat_send_if_ready()
 	check_eq(queue.size(), 1, "保持: 間隔 (60ms) 未経過ではリピートなし")

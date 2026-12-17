@@ -1,8 +1,9 @@
 extends SceneTree
 ## 第161段のテスト: 1歩のつもりが2歩以上進む対策。
-## 2歩目だけ押し始めから MoveRepeatStartMs (既定200ms) の
-## 待ちを掛け、3歩目以降は従来の間隔 (MoveRepeatMs) だけ。
-## キー・マウス共通。待ち0は従来挙動。タップは1歩のまま。
+## 長押しリピート開始に MoveRepeatStartMs (既定200ms) の
+## 待ちを掛け、開始後は従来の間隔 (MoveRepeatMs) だけ。
+## キーは第163段で押下即送信・組み合わせ変化で起点を
+## 置き直し、マウスは2歩目だけに掛ける。待ち0は待ちなし。
 ##
 ## 使い方: godot --headless --path . -s tests/test_stage161.gd
 ## 終了コード 0 = 全一致、1 = 不一致あり。
@@ -94,9 +95,7 @@ func _run() -> void:
 	await process_frame
 	tab.set("_held_test_pressed_codes", [KEY_LEFT])
 	check(tab.handle_key(_key(KEY_LEFT)), "s161 left handled")
-	tab.set("_held_step_pending_until", 1)
-	tab._held_step_pending_tick()
-	check_eq(_queue(tab), ["go W"], "s161 first step")
+	check_eq(_queue(tab), ["go W"], "s161 first step on press")
 	# 間隔は過ぎていても押し始め待ちの最中は2歩目なし。
 	tab.set("_last_repeat_send", Time.get_ticks_msec() - 1000)
 	tab._repeat_on_map()
@@ -104,11 +103,11 @@ func _run() -> void:
 	tab.call("_repeat_start_tick")
 	check_eq(_queue(tab).size(), 1, "s161 tick during start wait no second")
 	# 待ち明け: 地図が来なくても tick で2歩目が出る。
-	tab.set("_held_press_start_msec", Time.get_ticks_msec() - 200)
+	tab.set("_held_repeat_base_msec", Time.get_ticks_msec() - 200)
 	tab.call("_repeat_start_tick")
 	check_eq(_queue(tab).size(), 2, "s161 second step after start wait")
-	# 3歩目は押し始め待ちなしで間隔だけ。
-	tab.set("_held_press_start_msec", Time.get_ticks_msec())
+	# 3歩目はリピート開始済みなので間隔だけ。
+	tab.set("_held_repeat_base_msec", Time.get_ticks_msec())
 	tab.set("_last_repeat_send", Time.get_ticks_msec() - 1000)
 	tab._repeat_on_map()
 	check_eq(_queue(tab).size(), 3, "s161 third step interval only")
@@ -123,8 +122,6 @@ func _run() -> void:
 	await process_frame
 	tab0.set("_held_test_pressed_codes", [KEY_LEFT])
 	tab0.handle_key(_key(KEY_LEFT))
-	tab0.set("_held_step_pending_until", 1)
-	tab0._held_step_pending_tick()
 	tab0.set("_last_repeat_send", Time.get_ticks_msec() - 1000)
 	tab0._repeat_on_map()
 	check_eq(_queue(tab0).size(), 2, "s161 zero wait legacy second step")

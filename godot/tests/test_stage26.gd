@@ -1,5 +1,5 @@
 extends SceneTree
-## 第26段 (小物まとめ後半): 同時押し斜め移動の合成・セルの
+## 第26段 (小物まとめ後半): 長押しリピートの1歩選択 (第163段で更新)・セルの
 ## 当たり判定と名前ヒント・看板エディタ窓の信号を確認する。
 
 var _checks := 0
@@ -28,16 +28,18 @@ func keys_of(steps: Array) -> Array:
 
 
 func _initialize() -> void:
-	# -- 同時押しの合成 (PhiKeys.compose_held) --
-	check(keys_of(PhiKeys.compose_held(held([["up", "none"]]))) == ["up"], "単独はそのまま")
-	check(keys_of(PhiKeys.compose_held(held([["up", "none"], ["right", "none"]]))) == ["up", "right"], "↑+→ は斜め (縦→横)")
-	check(keys_of(PhiKeys.compose_held(held([["right", "none"], ["up", "none"]]))) == ["up", "right"], "→+↑ も斜め (縦→横)")
-	check(keys_of(PhiKeys.compose_held(held([["up", "none"], ["down", "none"]]))) == ["down"], "相反は新しい方だけ")
-	check(keys_of(PhiKeys.compose_held(held([["8", "none"], ["up", "none"]]))) == ["up"], "同一方向は新しい方だけ")
-	check(keys_of(PhiKeys.compose_held(held([["up", "none"], ["7", "none"]]))) == ["7"], "回転系が優先")
-	check(keys_of(PhiKeys.compose_held(held([["7", "none"], ["9", "none"]]))) == ["9"], "回転系は最後のもの")
-	check(keys_of(PhiKeys.compose_held(held([["left", "none"], ["down", "none"]]))) == ["down", "left"], "↓+← は斜め (縦→横)")
-	check(PhiKeys.compose_held([]).is_empty(), "空は空")
+	# -- 長押しリピートの1歩選択 (PhiKeys.repeat_held、第163段) --
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"]]))]) == ["up"], "単独はそのまま")
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"], ["right", "none"]]), "E")]) == ["up"], "↑+→ 直前Eなら次は↑")
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"], ["right", "none"]]), "N")]) == ["right"], "↑+→ 直前Nなら次は→")
+	check(keys_of([PhiKeys.repeat_held(held([["right", "none"], ["up", "none"]]), "N")]) == ["right"], "→+↑ 直前Nなら次は→")
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"], ["right", "none"]]))]) == ["right"], "直前なしは横成分")
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"], ["down", "none"]]), "N")]) == ["down"], "相反は新しい方だけ")
+	check(keys_of([PhiKeys.repeat_held(held([["8", "none"], ["up", "none"]]), "N")]) == ["up"], "同一方向は新しい方だけ")
+	check(keys_of([PhiKeys.repeat_held(held([["up", "none"], ["7", "none"]]), "N")]) == ["7"], "回転系が優先")
+	check(keys_of([PhiKeys.repeat_held(held([["7", "none"], ["9", "none"]]))]) == ["9"], "回転系は最後のもの")
+	check(keys_of([PhiKeys.repeat_held(held([["left", "none"], ["down", "none"]]), "W")]) == ["down"], "↓+← 直前Wなら次は↓")
+	check(PhiKeys.repeat_held([]).is_empty(), "空は空")
 	# -- 地図のセル判定と名前 --
 	var view := MapView.new()
 	view.zoom = 1

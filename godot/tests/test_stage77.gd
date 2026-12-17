@@ -1,7 +1,7 @@
 extends SceneTree
-## 第77段のテスト: (1) 同時押し (斜め) の合体待ち。最初の方向キーを
-## 少し保留し、相方が来たら斜めとして送る (従来は単独の1歩が
-## 先に出て ↑→ が ↑↑→ になっていた)。(2) リスト表示中のテンキー:
+## 第77段のテスト: (1) 同時押し (斜め) の送信。第163段で
+## Philly 式に変え、最初の方向キーも相方も押した瞬間に
+## 成分の1歩だけを送る。(2) リスト表示中のテンキー:
 ## 入力欄にフォーカスがある時は入力欄へ譲り、無い時は直接選べる
 ## (v0.5.25 の仕様。旧仕様「フォーカスがあっても直接選べる」は廃止)。
 ##
@@ -73,36 +73,31 @@ func _test_chord() -> void:
 	var tab := _tab
 	if tab.input_box.has_focus():
 		tab.input_box.release_focus()
-	# (1) 最初の方向キーは保留され、まだ何も送らない。
+	# (1) 第163段: 最初の方向キーは保留されず、押した瞬間に1歩。
 	_reset_keys()
 	_check(tab.handle_key(_key(KEY_UP)), "s77 up handled")
-	_check_eq(_queue(), [], "s77 first key waits")
-	_check(int(tab.get("_held_step_pending_until")) > 0, "s77 pending armed")
-	# (2) 相方が来たら斜めとして2行だけ送る (3歩目が出ない)。
+	_check_eq(_queue(), ["go N"], "s77 first key sends at once")
+	# (2) 相方は追加分の1歩だけ (成分が二重にならない)。
 	_check(tab.handle_key(_key(KEY_RIGHT)), "s77 right handled")
-	_check_eq(_queue(), ["go N", "go E"], "s77 chord is one diagonal")
-	_check_eq(int(tab.get("_held_step_pending_until")), 0, "s77 pending cleared")
-	# (3) 短いタップは、離した時点で1歩送る (消えない)。
+	_check_eq(_queue(), ["go N", "go E"], "s77 chord is two component steps")
+	# (3) 短いタップは押した時点で1歩、離しても増えない。
 	_reset_keys()
 	_check(tab.handle_key(_key(KEY_UP)), "s77 tap up handled")
+	_check_eq(_queue(), ["go N"], "s77 tap sends on press")
 	tab.release_held_move(_key(KEY_UP))
-	_check_eq(_queue(), ["go N"], "s77 tap sends on release")
-	# (4) 期限が来たら、その時点の合成で1歩送る。
+	_check_eq(_queue(), ["go N"], "s77 tap release sends nothing")
+	# (4) 保持が流れた後の追加キーも追加分の1歩だけ。
 	_reset_keys()
 	_check(tab.handle_key(_key(KEY_UP)), "s77 hold up handled")
-	tab.set("_held_step_pending_until", 1)
-	tab._held_step_pending_tick()
-	_check_eq(_queue(), ["go N"], "s77 deadline sends one step")
-	# (5) 保持が流れた後の追加キーは即座に斜めを送る。
 	_check(tab.handle_key(_key(KEY_RIGHT)), "s77 late right handled")
-	_check_eq(_queue(), ["go N", "go N", "go E"], "s77 late chord sends at once")
-	# (6) 回転キーのタップも離した時点で送る。
+	_check_eq(_queue(), ["go N", "go E"], "s77 late chord adds one step")
+	# (5) 回転キーのタップも押した時点で送る。
 	_reset_keys()
 	_check(tab.handle_key(_key(KEY_9)), "s77 nine handled")
+	_check_eq(_queue(), ["turn r"], "s77 turn tap sends on press")
 	tab.release_held_move(_key(KEY_9))
-	_check_eq(_queue(), ["turn r"], "s77 turn tap sends on release")
+	_check_eq(_queue(), ["turn r"], "s77 turn release sends nothing")
 	_reset_keys()
-
 
 func _test_list_focus() -> void:
 	var tab := _tab

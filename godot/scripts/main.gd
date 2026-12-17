@@ -3861,7 +3861,7 @@ func _show_display_size_dialog() -> void:
 		_display_repeat_spin.step = 1
 		box.add_child(_display_repeat_spin)
 		var repeat_start_label := Label.new()
-		repeat_start_label.text = "2歩目が出るまでの押し始め待ち (%d〜%dms、0 は待ちなし)" % [PhiConfig.MIN_MOVE_REPEAT_START_MS, PhiConfig.MAX_MOVE_REPEAT_START_MS]
+		repeat_start_label.text = "長押しリピート開始までの待ち (%d〜%dms、0 は待ちなし)" % [PhiConfig.MIN_MOVE_REPEAT_START_MS, PhiConfig.MAX_MOVE_REPEAT_START_MS]
 		box.add_child(repeat_start_label)
 		_display_repeat_start_spin = SpinBox.new()
 		_display_repeat_start_spin.min_value = PhiConfig.MIN_MOVE_REPEAT_START_MS

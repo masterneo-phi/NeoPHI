@@ -49,20 +49,24 @@ signal appraisal_changed
 signal auto_register_ready
 
 ## 第2段: 移動の繰り返し(Philly classMoveCommand)。
-## リピートのペーシング起点は「保持の初回送信」: 初回送信から
-## 設定間隔が経つとリピートが始まる。ただし2歩目だけは
-## 押し始めから設定待ち (MoveRepeatStartMs、既定200ms) が
-## 経つまで出さない (第161段。1歩のつもりのタップで2歩
-## 進むのを防ぐ。3歩目以降は間隔だけが効く)。
+## 第163段で Philly 式の送信単位に変えた: 新規キー押下は
+## そのキーの1歩を保留なしで即送り、追加キーも追加分の
+## 1歩だけを即送る。斜めは縦・横の成分を順に送る形になり、
+## 長押しリピートも斜め成分を交互に1歩ずつ送る (2行一括
+## にはしない)。連打は押した瞬間に送られるので、タップの
+## 押し込み時間が遅れにならない。
+## リピート開始までは、最後に保持キーの組み合わせが変わった
+## 時点から設定待ち (MoveRepeatStartMs、既定200ms、第161段)
+## が経つまで出さない (1歩のつもりのタップでリピートの
+## 2歩目が出るのを防ぐ。Philly もキー組み合わせが変わる
+## たびにリピート開始時刻を置き直す)。一度リピートが
+## 始まったら、保持が続く間は設定間隔だけが効く。
 ## 設定間隔 0 のときは間隔ゲートなしで、地図フレームの到着
 ## ペースで送る。保険タイマー側はこの間隔が上限。
 const REPEAT_FALLBACK_MS := 500
 ## リピートの最小間隔は第128段で設定値化した
 ## (PhiConfig.move_repeat_ms、[Disp] MoveRepeatMs、既定 60ms。
 ## かつてはここで 120ms 固定だった)。
-## 第77段: 同時押し (斜め) が合体するのを待つ時間。これより速く
-## 2つ目の方向キーが来れば、1つ目の単独の1歩は出ずに斜めになる。
-const CHORD_GRACE_MS := 60
 ## ログの記録の上限(コピー・自動保存の元)。超えたら古い方から捨てる。
 const MAX_LOG_LINES := 2000
 ## ログの最小の高さ。入力欄を広げても、この高さは残す。
@@ -354,15 +358,16 @@ var _facing := 0
 ## 送信のたびに _send_held_step が更新し、リピートのペーシング
 ## 起点になる。送っていない間は 0 のまま。
 var _last_repeat_send := 0
-## 第77段: 新しい保持の最初のキーは、同時押し (斜め) の相方が
-## すぐ後に来るかもしれないので、少しだけ送らずに待つ。
-## 期限 (msec、0 = 保留なし) と、この保持でもう送ったか。
-var _held_step_pending_until := 0
+## この保持でキー押下の1歩を送ったか (リピートの前提)。
 var _held_seq_sent := false
-## 第161段: 保持の押し始め時刻 (最初のキーが押された時刻) と、
-## この保持で送った歩数。2歩目だけ押し始め待ちを掛ける。
-var _held_press_start_msec := 0
+## 第161・163段: リピート開始待ちの起点 (保持キーの
+## 組み合わせが最後に変わった時刻。リピート開始後は不使用)
+## と、この保持で送った歩数、リピートが始まったか、直前に
+## 送った方向 (斜めリピートの交互判定用。回転系は "")。
+var _held_repeat_base_msec := 0
 var _held_steps_sent := 0
+var _held_repeat_started := false
+var _held_last_direction := ""
 ## 第158段: 離しイベントの取りこぼし対策。リピート送信の前に
 ## 実際の押下状態と照合し、押されていない記録は捨てる。
 ## テスト用に実状態を固定する (-1/null=実状態)。
@@ -1003,7 +1008,6 @@ func _process(_delta: float) -> void:
 	_mouse_repeat_start_tick()
 	_repeat_fallback_tick()
 	_mouse_repeat_fallback_tick()
-	_held_step_pending_tick()
 	_bump_timeout_tick()
 	_refresh_mouse_cursor()
 
@@ -1014,10 +1018,11 @@ func clear_held_moves() -> void:
 	## 離しイベントを取りこぼしても歩き続けないための仕切り。
 	## オートマップ等の記録には触らない。
 	_held_moves.clear()
-	_held_step_pending_until = 0
 	_held_seq_sent = false
-	_held_press_start_msec = 0
+	_held_repeat_base_msec = 0
 	_held_steps_sent = 0
+	_held_repeat_started = false
+	_held_last_direction = ""
 	_mouse_held = false
 	_mouse_press_start_msec = 0
 	_mouse_steps_sent = 0
@@ -5912,72 +5917,65 @@ func north_fix_now() -> bool:
 	return (dim == 7 or dim == 11) and style != "turn"
 
 
-func press_held_move(key_event: InputEventKey, key: String, mods: String) -> void:
+func press_held_move(key_event: InputEventKey, key: String, mods: String) -> bool:
+	## 移動キーの保持記録へ入れる。新規の物理キーなら true。
+	## 既に保持中の同じ物理キーは、修飾や順序だけ更新して
+	## false (OS リピートは呼び出し側で捨てるが、ここでも
+	## 二重送信しない)。保持キーの組み合わせが変わったら、
+	## リピート未開始の間は開始待ちの起点を置き直す
+	## (Philly がキー組み合わせの変化で置き直すのと同じ)。
 	var physical := int(key_event.physical_keycode)
 	if physical == 0:
 		physical = int(key_event.keycode)
 	if _held_moves.is_empty():
 		# 新しい保持の始まり。まだこの保持では送っていない。
 		_held_seq_sent = false
-		_held_press_start_msec = Time.get_ticks_msec()
 		_held_steps_sent = 0
+		_held_repeat_started = false
+		_held_last_direction = ""
 	for i in range(_held_moves.size()):
 		if int(_held_moves[i]["code"]) == physical:
 			_held_moves.remove_at(i)
-			break
+			_held_moves.append({"code": physical, "key": key, "mods": mods})
+			return false
 	_held_moves.append({"code": physical, "key": key, "mods": mods})
+	if not _held_repeat_started:
+		_held_repeat_base_msec = Time.get_ticks_msec()
+	return true
 
 
 func release_held_move(key_event: InputEventKey) -> void:
-	# 第77段: 保留中の1歩があれば、離す前の合成のまま先に送る
-	# (短いタップでも1歩が消えないように)。
-	if _held_step_pending_until > 0:
-		_held_step_pending_until = 0
-		_send_held_step()
-		_held_seq_sent = true
+	## 離したキーを保持記録から外す。押下時に即送信済みなので、
+	## 離した時点では何も送らない (第163段)。キーが残り、
+	## リピート未開始なら開始待ちの起点を置き直す。全部
+	## 離したら保持は終わり。
 	var physical := int(key_event.physical_keycode)
 	if physical == 0:
 		physical = int(key_event.keycode)
+	var removed := false
 	for i in range(_held_moves.size()):
 		if int(_held_moves[i]["code"]) == physical:
 			_held_moves.remove_at(i)
+			removed = true
 			break
-	# まだキーが残っている場合は、直前の送信 (保留の吐き出しや
-	# リピート) をペーシング起点のまま続ける。全部離したら
-	# 保持は終わり。
+	if not removed:
+		return
 	if _held_moves.is_empty():
 		_held_seq_sent = false
-		_held_press_start_msec = 0
+		_held_repeat_base_msec = 0
 		_held_steps_sent = 0
+		_held_repeat_started = false
+		_held_last_direction = ""
+	elif not _held_repeat_started:
+		_held_repeat_base_msec = Time.get_ticks_msec()
 
 
-func _on_move_key_pressed() -> void:
-	## 第77段: 移動キーが押された時の送り方。
-	## - 保留中なら相方が来たということなので、その場で合成して送る。
-	## - 新しい保持の最初のキーは、同時押しの合体待ちで少し保留する。
-	## - 保持が流れている最中の追加キーは、今までどおり即送る。
-	if _held_step_pending_until > 0:
-		_held_step_pending_until = 0
-		_send_held_step()
-		_held_seq_sent = true
-	elif not _held_seq_sent:
-		_held_step_pending_until = Time.get_ticks_msec() + CHORD_GRACE_MS
-	else:
-		_send_held_step()
-
-
-func _held_step_pending_tick() -> void:
-	## 第77段: 合体待ちの期限が来たら、その時点の合成で1歩送る。
-	if _held_step_pending_until == 0:
-		return
-	if Time.get_ticks_msec() < _held_step_pending_until:
-		return
-	_held_step_pending_until = 0
-	if _held_moves.is_empty():
-		return
-	_send_held_step()
-	_held_seq_sent = true
-
+func _on_move_key_pressed(key: String, mods: String, is_new: bool) -> void:
+	## 第163段: 新規キー押下は、そのキーの1歩を保留なしで
+	## 即送る (Philly の KeyDown)。斜め狙いの2キー目は
+	## 追加分の1歩だけを送るので、成分が二重にならない。
+	if is_new:
+		_send_move_step(key, mods)
 
 func _repeat_on_map() -> void:
 	## 地図が届いたら、押し続けている移動キーの次の一歩を送る
@@ -6000,26 +5998,30 @@ func _repeat_fallback_tick() -> void:
 	_repeat_send_if_ready()
 
 
-func _send_held_step() -> void:
-	## 押し続けているキーから合成した一歩を送る
-	## (同時押しは斜めの2行になる)。
-	var steps := PhiKeys.compose_held(_held_moves)
-	if steps.is_empty():
-		return
-	var commands: Array[String] = []
-	for step in steps:
-		commands.append(PhiKeys.move_command(str(step[0]), str(step[1]), north_fix_now()))
-	commands = _collapse_diag(commands)
+func _send_move_step(key: String, mods: String) -> void:
+	## 移動キー1つ分の1歩を送る (キー押下・リピート共通)。
+	var command := PhiKeys.move_command(key, mods, north_fix_now())
 	# 自前の send_text を通して _note_sent に移動の印を残す
 	# (session へ直接送ると印が付かず、向き変更のたびに地図が
 	# 滑って揺れていた。第123段)。
-	send_text("\n".join(commands))
+	send_text(command)
 	_arm_bump_watch()
+	_held_seq_sent = true
 	_held_steps_sent += 1
-	# 送った時刻がリピートのペーシング起点になる (初回送信も
+	_held_last_direction = PhiKeys.direction_of(key)
+	# 送った時刻がリピートのペーシング起点になる (キー押下も
 	# リピート送信も、ここを通る歩はすべて同じ扱い)。
 	_last_repeat_send = Time.get_ticks_msec()
 
+
+func _send_held_step() -> void:
+	## 長押しリピートの1歩を送る。斜めは成分を交互に1歩ずつ
+	## (PhiKeys.repeat_held)。送れたらリピート開始済みにする。
+	var step := PhiKeys.repeat_held(_held_moves, _held_last_direction)
+	if step.is_empty():
+		return
+	_send_move_step(str(step[0]), str(step[1]))
+	_held_repeat_started = true
 
 static func repeat_due(now: int, last_send: int, interval_ms: int) -> bool:
 	## 押し続けリピートで次の一歩を送ってよいか (間隔判定)。
@@ -6049,8 +6051,19 @@ static func repeat_start_ready(now: int, press_start: int,
 	return now - press_start >= start_ms
 
 
+static func repeat_start_due(now: int, base_msec: int,
+		repeat_started: bool, start_ms: int) -> bool:
+	## 第163段: キー長押しリピートの開始待ち。リピート開始
+	## 前だけ、保持キーの組み合わせが最後に変わった時点
+	## (base_msec) から start_ms 経過を要求する。開始後は
+	## 間隔だけが効く。待ち 0・起点不明 (0) は常時可。
+	if repeat_started or start_ms <= 0 or base_msec <= 0:
+		return true
+	return now - base_msec >= start_ms
+
+
 func _repeat_start_ms() -> int:
-	## 2歩目の押し始め待ち (ms、第161段)。設定値を使い、
+	## リピート開始待ち (ms、第161段)。設定値を使い、
 	## 設定が無い時は既定値にする。
 	if _config != null:
 		return _config.move_repeat_start_ms
@@ -6078,8 +6091,9 @@ func _prune_stale_held_moves() -> void:
 	## 第158段: 実際には押されていないキーの保持記録を捨てる。
 	## ダイアログ・タブ切替・世界移動の最中に離しイベントを
 	## 取りこぼしても、次のリピートで自己回復する。全部
-	## 消えたら保持も終わりにする (保留中の初回1歩は
-	## _held_step_pending_tick 側で送るのでここでは触らない)。
+	## 消えたら保持も終わりにする。一部だけ消えた場合は、
+	## 残ったキーは実際に押し続けられているので、開始待ちの
+	## 起点は置き直さない (取りこぼした離しの時刻は不明)。
 	var kept: Array[Dictionary] = []
 	for held in _held_moves:
 		if _held_key_physically_pressed(int(held["code"])):
@@ -6089,8 +6103,10 @@ func _prune_stale_held_moves() -> void:
 	_held_moves = kept
 	if _held_moves.is_empty():
 		_held_seq_sent = false
-		_held_press_start_msec = 0
+		_held_repeat_base_msec = 0
 		_held_steps_sent = 0
+		_held_repeat_started = false
+		_held_last_direction = ""
 
 
 func _mouse_physically_pressed() -> bool:
@@ -6109,13 +6125,13 @@ func _prune_stale_mouse_hold() -> void:
 
 
 func _repeat_start_tick() -> void:
-	## 第161段: 地図到着が押し始め待ちの最中に来て2歩目が
+	## 第161・163段: 地図到着がリピート開始待ちの最中に来て
 	## 止められた場合、待ち明けの時点で送る (次の地図や
-	## 500ms 保険まで待たせない)。2歩目が出た後は止まる。
-	if _held_moves.is_empty() or _held_steps_sent != 1:
+	## 500ms 保険まで待たせない)。リピート開始後は止まる。
+	if _held_moves.is_empty() or not _held_seq_sent or _held_repeat_started:
 		return
-	if not repeat_start_ready(Time.get_ticks_msec(),
-			_held_press_start_msec, _held_steps_sent, _repeat_start_ms()):
+	if not repeat_start_due(Time.get_ticks_msec(),
+			_held_repeat_base_msec, _held_repeat_started, _repeat_start_ms()):
 		return
 	_repeat_send_if_ready()
 
@@ -6131,8 +6147,8 @@ func _repeat_send_if_ready() -> void:
 	var now := Time.get_ticks_msec()
 	if not repeat_ready(now, _held_seq_sent, _last_repeat_send, _repeat_min_interval_ms()):
 		return
-	if not repeat_start_ready(now, _held_press_start_msec,
-			_held_steps_sent, _repeat_start_ms()):
+	if not repeat_start_due(now, _held_repeat_base_msec,
+			_held_repeat_started, _repeat_start_ms()):
 		return
 	_send_held_step()
 
@@ -7420,13 +7436,12 @@ func handle_key(key_event: InputEventKey) -> bool:
 	# (9)リストが出ている間のキー(Philly KeyBindListMode)。
 	if _list_active and handle_list_key(code, shift, ctrl, alt):
 		return true
-	# (10)移動キー。押し続けの記録に入れて、送り方は
-	# _on_move_key_pressed に任せる (第77段: 最初のキーは同時押しの
-	# 合体待ちで少し保留する)。
+	# (10)移動キー。押し続けの記録に入れて、新規押下なら
+	# その1歩を即送る (第163段、Philly 式)。
 	var moved: Variant = PhiKeys.move_input(code, shift, ctrl, alt, meta, true)
 	if moved != null:
-		press_held_move(key_event, str(moved[0]), str(moved[1]))
-		_on_move_key_pressed()
+		var is_new := press_held_move(key_event, str(moved[0]), str(moved[1]))
+		_on_move_key_pressed(str(moved[0]), str(moved[1]), is_new)
 		return true
 	# Option+T (Alt+T) は回転マップと北固定の切り替え
 	# (第111段、ユーザーの指定)。押すたびにもう一方へ。

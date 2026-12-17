@@ -25,7 +25,7 @@ extends RefCounted
 ##   見出しのドラッグで動かせる。大きさは行数で決まるので保存しない。
 ## [Disp] MoveRepeatMs … 移動キー (とマウス長押し) の押し続け
 ##   リピートの最小間隔 (ms)。小さいほど速く歩ける (第128段)。
-## [Disp] MoveRepeatStartMs … 押し始めから2歩目が出るまでの
+## [Disp] MoveRepeatStartMs … 長押しリピートが始まるまでの
 ##   待ち (ms、第161段)。0 で従来どおり待ちなし。
 ## [Disp] InputHeight … 入力欄の高さ(ピクセル)。負なら未設定で、
 ##   既定の3行ぶんにする。ログとの境目のドラッグで変わる。
@@ -81,10 +81,12 @@ const MIN_LOG_WIDTH := 280
 const DEFAULT_MOVE_REPEAT_MS := 60
 const MIN_MOVE_REPEAT_MS := 0
 const MAX_MOVE_REPEAT_MS := 500
-## 2歩目だけの押し始め待ち (第161段)。1歩のつもりのタップ
-## (100〜200ms) で2歩目が出ないよう、既定 200ms。3歩目以降は
-## MoveRepeatMs の間隔だけが効くので、長押しの速さは変わらない。
-## 0 は従来どおり待ちなし。上限は保険タイマー (500ms) の2倍。
+## 長押しリピート開始待ち (第161・163段)。1歩のつもりの
+## タップ (100〜200ms) でリピートの2歩目が出ないよう、既定
+## 200ms。キーは保持キーの組み合わせが最後に変わった時点
+## から数え、一度始まったら MoveRepeatMs の間隔だけが効く。
+## マウスは2歩目だけに掛ける。0 は待ちなし。上限は保険
+## タイマー (500ms) の2倍。
 const DEFAULT_MOVE_REPEAT_START_MS := 200
 const MIN_MOVE_REPEAT_START_MS := 0
 const MAX_MOVE_REPEAT_START_MS := 1000
@@ -174,7 +176,7 @@ var list_pos := Vector2(-1, -1)
 ## (ms、第128段)。地図が届くたびに次の一歩を送る方式の
 ## 間引きに使う。かつては 120ms 固定だった。
 var move_repeat_ms := DEFAULT_MOVE_REPEAT_MS
-## 押し始めから2歩目が出るまでの待ち (ms、第161段)。
+## 長押しリピートが始まるまでの待ち (ms、第161段)。
 var move_repeat_start_ms := DEFAULT_MOVE_REPEAT_START_MS
 ## 入力欄の高さ(ピクセル)。-1 は未設定で、その場合は既定の
 ## 3行ぶんにする。境目のドラッグで更新され、保存はメイン画面の

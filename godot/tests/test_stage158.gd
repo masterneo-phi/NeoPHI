@@ -77,9 +77,7 @@ func _test_stale_prune() -> void:
 	# 左を押して1歩送った後、離しイベントを取りこぼした状態。
 	tab.set("_held_test_pressed_codes", [KEY_LEFT])
 	check(tab.handle_key(_key(KEY_LEFT)), "s158 left handled")
-	tab.set("_held_step_pending_until", 1)
-	tab._held_step_pending_tick()
-	check_eq(_queue(tab), ["go W"], "s158 first step west")
+	check_eq(_queue(tab), ["go W"], "s158 first step west on press")
 	# 実際にはもう押されていない。地図が届いても歩き続けない。
 	tab.set("_held_test_pressed_codes", [])
 	tab.set("_last_repeat_send", Time.get_ticks_msec() - 1000)
@@ -95,6 +93,7 @@ func _test_stale_prune() -> void:
 	tab.press_held_move(_key(KEY_UP), "8", "none")
 	tab.set("_held_test_pressed_codes", [KEY_UP])
 	tab.set("_held_seq_sent", true)
+	tab.set("_held_repeat_started", true)
 	tab.set("_last_repeat_send", Time.get_ticks_msec() - 1000)
 	tab._repeat_on_map()
 	check_eq(_queue(tab), ["go N"], "s158 only live key repeats")
