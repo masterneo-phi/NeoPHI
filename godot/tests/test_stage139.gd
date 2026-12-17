@@ -101,6 +101,8 @@ func _make_tab() -> PhiCharacter:
 	# リスト決定直後の押しを呑むガード (第78段) に引っかからない
 	# よう、決定時刻をはるか過去にしておく。
 	tab.set("_list_click_decided_at", -1000000)
+	# 第157段以降 _process はアクティブタブだけ回る。
+	tab.set_active(true)
 	return tab
 
 
@@ -223,6 +225,8 @@ func _test_v6() -> void:
 
 func _test_steering() -> void:
 	var tab := _tab
+	# 第158段: 合成マウス保持は実押下として固定する。
+	tab.set("_mouse_test_forced", 1)
 	_feed_legacy(tab, 11)
 	var p := _cell_pos(tab, Vector2i(5, 2))
 	tab.handle_mouse_button(_press(p))
@@ -243,6 +247,7 @@ func _test_steering() -> void:
 	check_eq(_queue(tab), ["go E"], "s139 steer out of range sends same direction")
 	tab.handle_mouse_button(_release(p))
 	check(not bool(tab.get("_mouse_held")), "s139 steer release ends hold")
+	tab.set("_mouse_test_forced", -1)
 	_queue(tab).clear()
 
 

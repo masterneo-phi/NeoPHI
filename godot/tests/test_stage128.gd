@@ -50,6 +50,8 @@ func _make_tab(config: PhiConfig) -> PhiCharacter:
 	var bold := PhiFont.make_bold_font()
 	var tab := PhiCharacter.new()
 	tab.setup(GameAssets.new(), config, font, bold, PhiLogFilter.new(), PhiTagMenu.parse(PhiTagMenu.DEFAULT_XML))
+	# 第158段: 合成キー保持は実押下として固定する。
+	tab.set("_held_test_pressed_codes", [KEY_UP])
 	root.add_child(tab)
 	tab.position = Vector2.ZERO
 	tab.size = Vector2(1280, 1024)

@@ -353,6 +353,13 @@ var _last_repeat_send := 0
 ## 期限 (msec、0 = 保留なし) と、この保持でもう送ったか。
 var _held_step_pending_until := 0
 var _held_seq_sent := false
+## 第158段: 離しイベントの取りこぼし対策。リピート送信の前に
+## 実際の押下状態と照合し、押されていない記録は捨てる。
+## テスト用に実状態を固定する (-1/null=実状態)。
+## _held_test_pressed_codes は押されているとみなすキーコードの
+## 配列、_mouse_test_forced は 0=離れている 1=押されている。
+var _held_test_pressed_codes: Variant = null
+var _mouse_test_forced := -1
 var _map_dim_now := 0
 var _bigmap_fell_back := false
 var _map_style_now := ""
@@ -620,6 +627,11 @@ func bgm_resolved_path() -> String:
 
 func set_active(active: bool) -> void:
 	_is_active = active
+	if not active:
+		# 第158段: タブ切替で離しイベントが元のタブへ届かず、
+		# 裏のタブが歩き続けることがあった。非アクティブ化で
+		# 保持記録だけ消す (オートマップは消さない)。
+		clear_held_moves()
 	if active:
 		set_unread(false)
 		if map_view != null:
@@ -982,14 +994,26 @@ func _process(_delta: float) -> void:
 	_refresh_mouse_cursor()
 
 
-func clear_held_input() -> void:
-	_automap.reset()
-	if map_view != null:
-		map_view.set_automap(null, Vector2i.ZERO, 0)
+func clear_held_moves() -> void:
+	## 第158段: 移動キーの保持記録とマウス長押しだけを消す。
+	## ダイアログ表示・タブ切替・世界移動・入力欄フォーカスで
+	## 離しイベントを取りこぼしても歩き続けないための仕切り。
+	## オートマップ等の記録には触らない。
 	_held_moves.clear()
 	_held_step_pending_until = 0
 	_held_seq_sent = false
 	_mouse_held = false
+
+
+func release_mouse_hold() -> void:
+	_mouse_held = false
+
+
+func clear_held_input() -> void:
+	_automap.reset()
+	if map_view != null:
+		map_view.set_automap(null, Vector2i.ZERO, 0)
+	clear_held_moves()
 	_list_dragging = false
 	_end_toolbar_drag()
 	_end_float_drag()
@@ -1165,6 +1189,9 @@ func _build_ui() -> void:
 	input_box.placeholder_text = "入力欄 (Enter で送信、Shift+Enter で改行、Esc で移動キーへ、Tab で入力欄へ)"
 	input_box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	input_box.gui_input.connect(_on_input_gui_input)
+	# 第158段: 入力欄へフォーカスが移る間に離しイベントを
+	# 取りこぼすと歩き続けるため、保持記録を仕切る。
+	input_box.focus_entered.connect(clear_held_moves)
 	input_split.add_child(input_box)
 	# 入力欄の枠は角丸にする(地はテーマのものを複製して使う。
 	# 大声をやめた時に戻せるよう、複製を持っておく)。
@@ -3007,6 +3034,9 @@ func _on_transfer_completed() -> void:
 	# 送り直す #bgm で改めて覚える。
 	_bgm_area_name = ""
 	_bgm_override_name = ""
+	# 第158段: ゲート移動中に離しイベントを取りこぼしても、
+	# 到着先で歩き続けないよう保持記録を仕切る。
+	clear_held_moves()
 	_reset_map_state()
 	# 地図の大きさも新しい世界で交渉し直す。接続は開いたまま
 	# 差し替わるので「開いた」検出が立たず、昇格試行は再武装
@@ -3206,9 +3236,7 @@ func _on_session_closed() -> void:
 		log_message("system", "ほかのクライアントでログインされたため、接続が切り替わりました")
 	else:
 		log_message("system", "接続が閉じました")
-	_held_moves.clear()
-	_held_step_pending_until = 0
-	_held_seq_sent = false
+	clear_held_moves()
 	# 幻影ビュー中でも切断で解除する (第152段)。再接続先で
 	# 記録・縮小マップ・自分合成が止まったままにならないよう。
 	_set_scene_phantom(false)
@@ -5986,10 +6014,52 @@ func _repeat_min_interval_ms() -> int:
 	return PhiConfig.DEFAULT_MOVE_REPEAT_MS
 
 
+func _held_key_physically_pressed(code: int) -> bool:
+	if _held_test_pressed_codes != null:
+		return code in (_held_test_pressed_codes as Array)
+	if code == 0:
+		# 照合できるコードが無い記録は捨てない。
+		return true
+	return Input.is_physical_key_pressed(code as Key)
+
+
+func _prune_stale_held_moves() -> void:
+	## 第158段: 実際には押されていないキーの保持記録を捨てる。
+	## ダイアログ・タブ切替・世界移動の最中に離しイベントを
+	## 取りこぼしても、次のリピートで自己回復する。全部
+	## 消えたら保持も終わりにする (保留中の初回1歩は
+	## _held_step_pending_tick 側で送るのでここでは触らない)。
+	var kept: Array[Dictionary] = []
+	for held in _held_moves:
+		if _held_key_physically_pressed(int(held["code"])):
+			kept.append(held)
+	if kept.size() == _held_moves.size():
+		return
+	_held_moves = kept
+	if _held_moves.is_empty():
+		_held_seq_sent = false
+
+
+func _mouse_physically_pressed() -> bool:
+	if _mouse_test_forced >= 0:
+		return _mouse_test_forced == 1
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+
+
+func _prune_stale_mouse_hold() -> void:
+	## 第158段: 左ボタンが実際には押されていなければ、
+	## マウス長押しの記録を捨てる (離し取りこぼしの自己回復)。
+	if _mouse_held and not _mouse_physically_pressed():
+		_mouse_held = false
+
+
 func _repeat_send_if_ready() -> void:
 	if _held_moves.is_empty():
 		return
 	if _list_active or input_box.has_focus():
+		return
+	_prune_stale_held_moves()
+	if _held_moves.is_empty():
 		return
 	var now := Time.get_ticks_msec()
 	if not repeat_ready(now, _held_seq_sent, _last_repeat_send, _repeat_min_interval_ms()):
@@ -6615,6 +6685,9 @@ func _mouse_repeat_send_if_ready() -> void:
 		# 窓のドラッグ/大きさ変更の間は移動しない (第105段)。
 		return
 	if _list_active or input_box.has_focus():
+		return
+	_prune_stale_mouse_hold()
+	if not _mouse_held:
 		return
 	var now := Time.get_ticks_msec()
 	if not repeat_due(now, _mouse_last_repeat, _repeat_min_interval_ms()):

@@ -2024,17 +2024,22 @@ func _on_tab_transfer_confirm(host: String, port: int, tab: PhiCharacter) -> voi
 		_draggable_title(box, _transfer_dialog)
 		add_child(_transfer_dialog)
 	_transfer_label.text = "別のホスト %s:%d へキャラIDを送って移動しますか？" % [host, port]
+	# 第158段: ダイアログの間に離しイベントを取りこぼしても
+	# 歩き続けないよう、出す前に保持記録を仕切る。
+	tab.clear_held_moves()
 	_transfer_dialog.popup_centered()
 
 
 func _on_transfer_ok() -> void:
 	if _transfer_tab != null:
+		_transfer_tab.clear_held_moves()
 		_transfer_tab.answer_transfer(true)
 	_transfer_tab = null
 
 
 func _on_transfer_cancel() -> void:
 	if _transfer_tab != null:
+		_transfer_tab.clear_held_moves()
 		_transfer_tab.answer_transfer(false)
 	_transfer_tab = null
 
@@ -4385,6 +4390,11 @@ func _input(event: InputEvent) -> void:
 	var tab := _active_tab()
 	var mouse_event := event as InputEventMouseButton
 	if mouse_event != null:
+		# 第158段: 左ボタンの離しは全タブへ届ける。アクティブ
+		# タブだけだと、裏のタブに残った長押し記録が消えない。
+		if mouse_event.button_index == MOUSE_BUTTON_LEFT and not mouse_event.pressed:
+			for t in _tabs:
+				t.release_mouse_hold()
 		if tab != null:
 			tab.handle_mouse_button(mouse_event)
 		return
@@ -4397,8 +4407,11 @@ func _input(event: InputEvent) -> void:
 	if key_event == null or tab == null:
 		return
 	# (1)離したキーは、押し続けの移動キーから外す。
+	# 第158段: アクティブタブだけでなく全タブから外す。
+	# タブ切替を挟むと元のタブに記録が残り、裏で歩き続ける。
 	if not key_event.pressed:
-		tab.release_held_move(key_event)
+		for t in _tabs:
+			t.release_held_move(key_event)
 		return
 	# (2)OS のキー繰り返しは無視する。繰り返しは地図の到着で刻む。
 	if key_event.echo:

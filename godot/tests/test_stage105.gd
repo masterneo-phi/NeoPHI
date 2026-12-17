@@ -71,6 +71,8 @@ func _run() -> void:
 	tab.handle_mouse_button(_press(in_input))
 	check(not bool(tab.get("_mouse_held")), "s105 press on input float starts no hold")
 	# (3) ドラッグ中は繰り返し送信が止まる (last_repeat が進まない)
+	# 第158段: 合成マウス保持は実押下として固定する。
+	tab.set("_mouse_test_forced", 1)
 	tab.set("_mouse_held", true)
 	tab.set("_float_drag_panel", log_float)
 	tab.call("_mouse_repeat_send_if_ready")
