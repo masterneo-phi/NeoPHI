@@ -1,0 +1,217 @@
+extends SceneTree
+## 第162段のテスト: IME 確定文字列の照合・補完ガード。
+## Windows 新 IME の実機ログ (第160段) で確定した形——
+## 2文字以上の変換候補が空になり、直後に新しい変換が始まり
+## (自動確定)、本文へ候補-末尾1文字だけ入ったら、不足の
+## 1文字を補う。Enter 確定 (候補が全部入る)、Esc 取消
+## (本文挿入なし)、1文字候補、候補と関係ない挿入、選択の
+## 置き換え、ガード無効時では補わない。
+## 実 IME は headless で再現できないため、変換遷移は
+## _ime_guard_note_change の直接呼び出し、本文挿入は
+## insert_text_at_caret で模す。Windows 限定ゲートは
+## _ime_complete_test_forced で固定する。
+##
+## 使い方: godot --headless --path . -s tests/test_stage162.gd
+## 終了コード 0 = 全一致、1 = 不一致あり。
+
+var _checks := 0
+var _failures := 0
+
+
+func check(cond: bool, label: String) -> void:
+	_checks += 1
+	if not cond:
+		_failures += 1
+		printerr("FAIL: ", label)
+
+
+func check_eq(a: Variant, b: Variant, label: String) -> void:
+	_checks += 1
+	if a != b:
+		_failures += 1
+		printerr("FAIL: ", label, " (got ", a, ", want ", b, ")")
+
+
+func _make_tab() -> PhiCharacter:
+	var cfg := PhiConfig.new()
+	cfg.log_auto_save = false
+	cfg.ui_style = "old"
+	cfg.wire_trace = true
+	cfg.log_save_dir = "user://stage162_logs"
+	var tab := PhiCharacter.new()
+	tab.setup(GameAssets.new(), cfg, PhiFont.make_ui_font(),
+		PhiFont.make_bold_font(), PhiLogFilter.new(),
+		PhiTagMenu.parse(PhiTagMenu.DEFAULT_XML))
+	root.add_child(tab)
+	tab.position = Vector2.ZERO
+	tab.size = Vector2(1280, 1024)
+	tab.set("_ime_test_forced", 1)
+	tab.set("_ime_complete_test_forced", 1)
+	return tab
+
+
+func _reset(tab: PhiCharacter, text: String, caret_col: int = -1) -> void:
+	tab.call("_ime_complete_clear")
+	tab.set("_ime_guard_last_ime_text", "")
+	tab.input_box.text = text
+	tab.set("_ime_guard_prev_text", text)
+	tab.input_box.set_caret_line(0, true, true, 0, false)
+	tab.input_box.set_caret_column(
+		text.length() if caret_col < 0 else caret_col)
+
+
+func _ime(tab: PhiCharacter, texts: Array) -> void:
+	for t in texts:
+		tab.call("_ime_guard_note_change", t, Time.get_ticks_msec(),
+			"notify")
+
+
+func _insert(tab: PhiCharacter, text: String) -> void:
+	if not text.is_empty():
+		tab.input_box.insert_text_at_caret(text)
+
+
+func _has_trace(tab: PhiCharacter, needle: String) -> bool:
+	for ln in tab.session.wire_trace_lines:
+		if needle in str(ln):
+			return true
+	var dir := DirAccess.open("user://stage162_logs")
+	if dir != null:
+		for name in dir.get_files():
+			var f := FileAccess.open(
+				"user://stage162_logs".path_join(name), FileAccess.READ)
+			if f != null and needle in f.get_as_text():
+				return true
+	return false
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	OS.execute("rm", ["-rf",
+		ProjectSettings.globalize_path("user://stage162_logs")])
+	var tab := _make_tab()
+	await process_frame
+	tab.input_box.grab_focus()
+	await process_frame
+	check(tab.input_box.has_focus(), "s162 input focused")
+
+	# (1) 自動確定で末尾1文字が落ちた形: 補完される。
+	# 実機ログの「連続」->""->"ｄ"、本文へ「連」だけ、と同じ順序。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "", "ｄ"])
+	_insert(tab, "連")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 auto commit last char completed")
+	check_eq(tab.input_box.get_caret_column(), 5, "s162 caret after completed char")
+	check(_has_trace(tab, "IME COMPLETE"), "s162 complete traced")
+
+	# (2) 本文挿入が新しい変換開始の通知より先でも補完される。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", ""])
+	_insert(tab, "連")
+	await process_frame
+	check_eq(tab.input_box.text, "abc連", "s162 not completed before new composition")
+	_ime(tab, ["ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 completed when new composition starts")
+
+	# (3) Enter 確定 (候補が全部入る) では補わない。
+	# 確定後に素早く次の変換が始まっても二重にならない。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", ""])
+	_insert(tab, "連続")
+	_ime(tab, ["ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 enter commit not duplicated")
+
+	# (4) 新しい変換が始まった後に候補が全部届いても補わない
+	# (遅れて全部届く環境での二重防止)。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "", "ｄ"])
+	_insert(tab, "連続")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 full arrival after new start kept")
+
+	# (5) Esc 取消: 本文挿入が無ければ何も起きない。
+	# 次の変換の確定が候補と関係なければ補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "", "ｄ", "ど", "ド", ""])
+	_insert(tab, "ド")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abcド", "s162 cancel then unrelated commit kept")
+
+	# (6) 候補-末尾1文字が入っても、新しい変換が始まらない
+	# まま猶予を過ぎたら補わない (取消後に偶然同じ文字を
+	# 打った場合の誤補完防止)。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", ""])
+	_insert(tab, "連")
+	await create_timer(0.35).timeout
+	_ime(tab, ["ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連", "s162 expired match not completed")
+
+	# (7) 1文字候補は対象外 (Esc 取消と区別できない)。
+	_reset(tab, "abc")
+	_ime(tab, ["かん", "漢", "", "ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc", "s162 single char candidate not completed")
+
+	# (8) 候補の編集 (魔法->魔) を経た確定では補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["まほう", "魔法", "魔", "", "ｘ"])
+	_insert(tab, "魔")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc魔", "s162 edited candidate not completed")
+
+	# (9) 選択範囲の置き換え (削除を伴う変化) では補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "", "ｄ"])
+	tab.input_box.text = "a連c"
+	tab.set("_ime_guard_prev_text", "abc")
+	tab.call("_on_input_text_changed")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "a連c", "s162 selection replacement not completed")
+
+	# (10) 文中のキャレット位置でも正しい場所へ補う。
+	_reset(tab, "aXb", 1)
+	_ime(tab, ["れんぞく", "連続", "", "ｄ"])
+	_insert(tab, "連")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "a連続Xb", "s162 completed in middle of text")
+	check_eq(tab.input_box.get_caret_column(), 3, "s162 caret in middle after completion")
+
+	# (11) 3文字候補でも末尾1文字だけ補う。
+	_reset(tab, "abc")
+	_ime(tab, ["どらま", "ドラマ", "", "ｒ"])
+	_insert(tab, "ドラ")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abcドラマ", "s162 three char candidate completed")
+
+	# (12) ガード無効 (Windows 以外) では補わない。
+	tab.set("_ime_complete_test_forced", 0)
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "", "ｄ"])
+	_insert(tab, "連")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連", "s162 disabled guard does nothing")
+	tab.set("_ime_complete_test_forced", 1)
+
+	tab.free()
+	print("test_stage162: ", _checks, " checks, ", _failures, " failures")
+	quit(1 if _failures > 0 else 0)

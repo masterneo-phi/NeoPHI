@@ -6904,6 +6904,150 @@ const IME_GUARD_WINDOW_MS := 150
 const IME_DELETE_INTENT_MS := 300
 
 
+## 第162段: IME 確定文字列の照合・補完ガード。Windows 新 IME
+## の実機ログ (第160段) で、2文字以上の変換候補を Enter で
+## 確定せず次の文字を打って自動確定すると、候補の最後の
+## 1文字だけが確定文字イベントとして届かないことが確定した
+## (自動確定17件すべて本文挿入が候補-末尾1文字、Enter 確定
+## 35件すべて候補が全部入った)。候補文字列自体は変換文字列
+## として最後まで見えているので、候補が空になり直後に新しい
+## 変換が始まったら自動確定とみなし、直後の本文挿入が
+## 「候補の末尾1文字を除いたもの」とちょうど一致したら、
+## 不足の1文字をその位置へ補う。一致しなければ何もしない
+## (誤補完より無補完)。Esc 取消は本文挿入が無いので自然に
+## 除外でき、Enter 確定は候補が全部入るので一致しない。
+## 1文字候補は Esc 取消と区別できないため対象外。Windows
+## 限定 (他 OS では確定文字が落ちる形が確認されていない)。
+var _ime_complete_candidate := ""
+var _ime_complete_since_msec := -100000
+var _ime_complete_new_started := false
+var _ime_complete_matched_pos := -1
+## テスト用に補完ガードの有効/無効を固定する
+## (-1=実 OS 判定、0=無効、1=有効)。
+var _ime_complete_test_forced := -1
+const IME_COMPLETE_WINDOW_MS := 200
+const IME_COMPLETE_NEW_START_MS := 100
+
+
+func _ime_complete_active() -> bool:
+	if _ime_complete_test_forced >= 0:
+		return _ime_complete_test_forced == 1
+	return OS.has_feature("windows")
+
+
+func _ime_complete_clear() -> void:
+	_ime_complete_candidate = ""
+	_ime_complete_new_started = false
+	_ime_complete_matched_pos = -1
+
+
+func _ime_complete_note_change(old_ime_text: String,
+		new_ime_text: String, now: int) -> void:
+	if not _ime_complete_active():
+		return
+	if old_ime_text.length() >= 2 and new_ime_text.is_empty():
+		# 候補が空になった。自動確定か Enter 確定か Esc 取消かは
+		# この時点では分からないので、候補だけ覚えておく。
+		_ime_complete_candidate = old_ime_text
+		_ime_complete_since_msec = now
+		_ime_complete_new_started = false
+		_ime_complete_matched_pos = -1
+	elif not _ime_complete_candidate.is_empty() \
+			and not _ime_complete_new_started \
+			and old_ime_text.is_empty() and not new_ime_text.is_empty():
+		# 空になってすぐ新しい変換が始まった = 次の文字を打って
+		# 自動確定した形。Enter 確定後に素早く打ち始めた場合も
+		# ここへ来るが、その場合は本文へ候補が全部入っている
+		# ので照合で弾かれる。
+		if now - _ime_complete_since_msec > IME_COMPLETE_NEW_START_MS:
+			_ime_complete_clear()
+			return
+		_ime_complete_new_started = true
+		if _ime_complete_matched_pos >= 0:
+			# 本文挿入が新しい変換開始の通知より先に届いていた。
+			_ime_complete_schedule()
+
+
+func _ime_complete_schedule() -> void:
+	var candidate := _ime_complete_candidate
+	var pos := _ime_complete_matched_pos
+	_ime_complete_clear()
+	_ime_complete_insert.call_deferred(candidate, pos)
+
+
+func _ime_complete_check_text(old_text: String, new_text: String) -> void:
+	## 本文の変化が、自動確定で末尾1文字が落ちた形か照合する。
+	if _ime_complete_candidate.is_empty() or _ime_guard_restoring:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _ime_complete_since_msec > IME_COMPLETE_WINDOW_MS:
+		_ime_complete_clear()
+		return
+	# 共通の前後を除いた挿入分だけを見る。削除を伴う変化
+	# (選択の置き換え等) は対象外。
+	var prefix := 0
+	while prefix < old_text.length() and prefix < new_text.length() \
+			and old_text.substr(prefix, 1) == new_text.substr(prefix, 1):
+		prefix += 1
+	var suffix := 0
+	while suffix < old_text.length() - prefix \
+			and suffix < new_text.length() - prefix \
+			and old_text.substr(old_text.length() - 1 - suffix, 1) \
+				== new_text.substr(new_text.length() - 1 - suffix, 1):
+		suffix += 1
+	var removed := old_text.substr(prefix,
+		old_text.length() - prefix - suffix)
+	var inserted := new_text.substr(prefix,
+		new_text.length() - prefix - suffix)
+	var candidate := _ime_complete_candidate
+	if inserted == candidate:
+		# Enter 確定など、候補が全部届いた。
+		_ime_complete_clear()
+		return
+	if not removed.is_empty() \
+			or inserted != candidate.substr(0, candidate.length() - 1):
+		# 候補と関係ない本文変化。誤補完しないよう捨てる。
+		_ime_complete_clear()
+		return
+	# 候補-末尾1文字だけが入った。新しい変換が始まっている
+	# ことが確認できていればすぐ補い、まだなら開始通知を待つ
+	# (猶予内に来なければ _ime_guard_poll の期限切れで捨てる)。
+	_ime_complete_matched_pos = prefix
+	if _ime_complete_new_started:
+		_ime_complete_schedule()
+
+
+func _ime_complete_insert(candidate: String, pos: int) -> void:
+	if input_box == null or candidate.length() < 2 or pos < 0:
+		return
+	var inserted := candidate.substr(0, candidate.length() - 1)
+	var missing := candidate.substr(candidate.length() - 1, 1)
+	var cur := input_box.text
+	if cur.substr(pos, inserted.length()) != inserted:
+		return
+	if cur.substr(pos + inserted.length(), 1) == missing:
+		# 遅れて届いたか、既にその文字がある。二重に入れない。
+		return
+	_ime_trace("COMPLETE candidate=\"%s\" pos=%d ch=\"%s\" %s" % [
+		ime_trace_escape(candidate), pos,
+		ime_trace_escape(missing), ime_debug_state()])
+	var caret := _input_caret_offset()
+	var insert_at := pos + inserted.length()
+	var before := cur.substr(0, insert_at)
+	input_box.set_caret_line(before.count("\n"), true, true, 0, false)
+	input_box.set_caret_column(insert_at - (before.rfind("\n") + 1))
+	_ime_guard_restoring = true
+	input_box.insert_text_at_caret(missing)
+	_ime_guard_restoring = false
+	_ime_guard_prev_text = input_box.text
+	# キャレットは元の位置 (挿入点より後ろなら1文字分ずらす)。
+	if caret >= 0:
+		var want := caret + 1 if caret >= insert_at else caret
+		var head := input_box.text.substr(0, want)
+		input_box.set_caret_line(head.count("\n"), true, true, 0, false)
+		input_box.set_caret_column(want - (head.rfind("\n") + 1))
+
+
 ## 第160段: IME 診断ログ。Windows 新 IME で確定文字が
 ## TextEdit へ届く前に落ちている疑い (第159段が効かなかった
 ## ため) を実機で確定するための記録で、既存の WireTrace
@@ -6961,6 +7105,8 @@ func _ime_trace_focus_entered() -> void:
 
 func _ime_trace_focus_exited() -> void:
 	_ime_trace("FOCUS out " + ime_debug_state())
+	# フォーカスが外れたら補完の照合は持ち越さない (第162段)。
+	_ime_complete_clear()
 
 
 func _notification(what: int) -> void:
@@ -6977,6 +7123,7 @@ func _ime_guard_note_change(new_ime_text: String, now: int,
 	var old_ime_text := _ime_guard_last_ime_text
 	_ime_guard_last_ime_text = new_ime_text
 	_ime_guard_last_change_msec = now
+	_ime_complete_note_change(old_ime_text, new_ime_text, now)
 	_ime_trace("UPDATE src=%s ime=\"%s\"->\"%s\" cp=%s->%s %s" % [
 		source, ime_trace_escape(old_ime_text),
 		ime_trace_escape(new_ime_text),
@@ -6997,6 +7144,13 @@ func _ime_guard_poll() -> void:
 			_ime_guard_prev_text = input_box.text
 	if _ime_test_forced < 0 and DisplayServer.has_feature(DisplayServer.FEATURE_IME):
 		_ime_guard_note_change(DisplayServer.ime_get_text(), Time.get_ticks_msec())
+	# 補完ガードの照合は猶予を過ぎたら捨てる (第162段)。
+	# Esc 取消や、本文挿入だけ先に来て新しい変換が始まらな
+	# かった場合はここで消え、補完は起きない。
+	if not _ime_complete_candidate.is_empty() \
+			and Time.get_ticks_msec() - _ime_complete_since_msec \
+				> IME_COMPLETE_WINDOW_MS:
+		_ime_complete_clear()
 
 
 func _ime_mark_delete_intent() -> void:
@@ -7084,6 +7238,8 @@ func _on_input_text_changed() -> void:
 		str(_ime_pre_selection),
 		Time.get_ticks_msec() - _ime_delete_intent_msec,
 		ime_debug_state()])
+	# 第162段: 自動確定で候補の末尾1文字が落ちた形なら補う。
+	_ime_complete_check_text(old_text, new_text)
 	if _ime_guard_restoring or old_text.is_empty():
 		return
 	var pos := _single_char_deletion_pos(old_text, new_text)
