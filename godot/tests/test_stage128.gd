@@ -142,6 +142,9 @@ func _key(keycode: Key) -> InputEventKey:
 
 func _test_hold_pacing() -> void:
 	var cfg := PhiConfig.new()
+	# 第161段の2歩目待ちは test_stage161 で見る。ここは間隔
+	# ペーシング単体の確認なので待ちを切る。
+	cfg.move_repeat_start_ms = 0
 	cfg.log_auto_save = false
 	cfg.ui_style = "old"
 	var tab := _make_tab(cfg)

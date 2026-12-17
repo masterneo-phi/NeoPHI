@@ -234,6 +234,8 @@ func _test_steering() -> void:
 	_queue(tab).clear()
 	# 範囲内 (距離 3 の東) へ動かすと、方向がそちらへ変わる。
 	tab.handle_mouse_motion(_motion(_cell_pos(tab, Vector2i(8, 5))))
+	# 第161段: 2歩目の押し始め待ちを過ぎた長押しとして見る。
+	tab.set("_mouse_press_start_msec", Time.get_ticks_msec() - 1000)
 	tab.set("_mouse_last_repeat", 0)
 	tab.call("_mouse_repeat_send_if_ready")
 	check_eq(tab.get("_mouse_hold_cursor"), "MouseRight", "s139 steer in range turns east")

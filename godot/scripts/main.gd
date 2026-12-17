@@ -178,6 +178,7 @@ var _display_size_dialog: ConfirmationDialog = null
 var _display_menu_spin: SpinBox = null
 var _display_icon_spin: SpinBox = null
 var _display_repeat_spin: SpinBox = null
+var _display_repeat_start_spin: SpinBox = null
 var _automap_size_dialog: ConfirmationDialog = null
 var _automap_size_slider: HSlider = null
 var _automap_size_spin: SpinBox = null
@@ -3859,19 +3860,29 @@ func _show_display_size_dialog() -> void:
 		_display_repeat_spin.max_value = PhiConfig.MAX_MOVE_REPEAT_MS
 		_display_repeat_spin.step = 1
 		box.add_child(_display_repeat_spin)
+		var repeat_start_label := Label.new()
+		repeat_start_label.text = "2歩目が出るまでの押し始め待ち (%d〜%dms、0 は待ちなし)" % [PhiConfig.MIN_MOVE_REPEAT_START_MS, PhiConfig.MAX_MOVE_REPEAT_START_MS]
+		box.add_child(repeat_start_label)
+		_display_repeat_start_spin = SpinBox.new()
+		_display_repeat_start_spin.min_value = PhiConfig.MIN_MOVE_REPEAT_START_MS
+		_display_repeat_start_spin.max_value = PhiConfig.MAX_MOVE_REPEAT_START_MS
+		_display_repeat_start_spin.step = 10
+		box.add_child(_display_repeat_start_spin)
 		_display_size_dialog.confirmed.connect(_on_display_size_confirmed)
 		_draggable_title(box, _display_size_dialog)
 		add_child(_display_size_dialog)
 	_display_menu_spin.value = _config.menu_font_size
 	_display_icon_spin.value = _config.toolbar_icon_size
 	_display_repeat_spin.value = _config.move_repeat_ms
-	_display_size_dialog.popup_centered(Vector2i(360, 280))
+	_display_repeat_start_spin.value = _config.move_repeat_start_ms
+	_display_size_dialog.popup_centered(Vector2i(360, 340))
 
 
 func _on_display_size_confirmed() -> void:
 	_config.menu_font_size = int(_display_menu_spin.value)
 	_config.toolbar_icon_size = int(_display_icon_spin.value)
 	_config.move_repeat_ms = int(_display_repeat_spin.value)
+	_config.move_repeat_start_ms = int(_display_repeat_start_spin.value)
 	_apply_chrome_size()
 	for t in _tabs:
 		t.refresh_ui_font_size()
@@ -4425,7 +4436,8 @@ func _input(event: InputEvent) -> void:
 	tab.note_input_key(key_event)
 	var composing := tab.ime_composing()
 	if tab.session != null and tab.session.wire_trace:
-		tab.session.trace_text("KEY kc=%d phys=%d uni=%d code=%s shift=%s ctrl=%s alt=%s ime=%s" % [key_event.keycode, key_event.physical_keycode, key_event.unicode, code, str(key_event.shift_pressed), str(key_event.ctrl_pressed), str(key_event.alt_pressed), str(composing)])
+		# 第160段: IME 診断用に、その時点の変換文字列と本文も添える。
+		tab.session.trace_text("KEY kc=%d phys=%d uni=%d code=%s shift=%s ctrl=%s alt=%s ime=%s swallow=%s %s" % [key_event.keycode, key_event.physical_keycode, key_event.unicode, code, str(key_event.shift_pressed), str(key_event.ctrl_pressed), str(key_event.alt_pressed), str(composing), str(composing and tab.ime_swallow_key(key_event)), tab.ime_debug_state()])
 	# IME の変換中は、キーをすべて入力欄 (IME) に任せる。変換確定の
 	# Enter などをショートカットや送信と取り違えないため (第79段)。
 	# ただし Tab・Esc・矢印は通す (第145段)。変換文字列が残った

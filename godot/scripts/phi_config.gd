@@ -25,6 +25,8 @@ extends RefCounted
 ##   見出しのドラッグで動かせる。大きさは行数で決まるので保存しない。
 ## [Disp] MoveRepeatMs … 移動キー (とマウス長押し) の押し続け
 ##   リピートの最小間隔 (ms)。小さいほど速く歩ける (第128段)。
+## [Disp] MoveRepeatStartMs … 押し始めから2歩目が出るまでの
+##   待ち (ms、第161段)。0 で従来どおり待ちなし。
 ## [Disp] InputHeight … 入力欄の高さ(ピクセル)。負なら未設定で、
 ##   既定の3行ぶんにする。ログとの境目のドラッグで変わる。
 ## [Log] ScrollStop … ログの自動スクロールを止めるか。
@@ -79,6 +81,13 @@ const MIN_LOG_WIDTH := 280
 const DEFAULT_MOVE_REPEAT_MS := 60
 const MIN_MOVE_REPEAT_MS := 0
 const MAX_MOVE_REPEAT_MS := 500
+## 2歩目だけの押し始め待ち (第161段)。1歩のつもりのタップ
+## (100〜200ms) で2歩目が出ないよう、既定 200ms。3歩目以降は
+## MoveRepeatMs の間隔だけが効くので、長押しの速さは変わらない。
+## 0 は従来どおり待ちなし。上限は保険タイマー (500ms) の2倍。
+const DEFAULT_MOVE_REPEAT_START_MS := 200
+const MIN_MOVE_REPEAT_START_MS := 0
+const MAX_MOVE_REPEAT_START_MS := 1000
 ## オートマッピング縮小マップの一辺 (px、第154段)。
 ## 既定は従来の 176px では小さいという指摘を受けて 256px。
 ## 地図領域が狭い時は MapView 側で領域内に収まる大きさへ
@@ -165,6 +174,8 @@ var list_pos := Vector2(-1, -1)
 ## (ms、第128段)。地図が届くたびに次の一歩を送る方式の
 ## 間引きに使う。かつては 120ms 固定だった。
 var move_repeat_ms := DEFAULT_MOVE_REPEAT_MS
+## 押し始めから2歩目が出るまでの待ち (ms、第161段)。
+var move_repeat_start_ms := DEFAULT_MOVE_REPEAT_START_MS
 ## 入力欄の高さ(ピクセル)。-1 は未設定で、その場合は既定の
 ## 3行ぶんにする。境目のドラッグで更新され、保存はメイン画面の
 ## タイミング(終了時など)。
@@ -268,6 +279,7 @@ func reset() -> void:
 	talk_button_pos = Vector2(-1, -1)
 	list_pos = Vector2(-1, -1)
 	move_repeat_ms = DEFAULT_MOVE_REPEAT_MS
+	move_repeat_start_ms = DEFAULT_MOVE_REPEAT_START_MS
 	input_height = -1
 	scroll_stop = false
 	log_auto_save = false
@@ -378,6 +390,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 		if lx >= 0.0 and ly >= 0.0:
 			list_pos = Vector2(lx, ly)
 	move_repeat_ms = clampi(int(cfg.get_value("Disp", "MoveRepeatMs", DEFAULT_MOVE_REPEAT_MS)), MIN_MOVE_REPEAT_MS, MAX_MOVE_REPEAT_MS)
+	move_repeat_start_ms = clampi(int(cfg.get_value("Disp", "MoveRepeatStartMs", DEFAULT_MOVE_REPEAT_START_MS)), MIN_MOVE_REPEAT_START_MS, MAX_MOVE_REPEAT_START_MS)
 	var ih := int(cfg.get_value("Disp", "InputHeight", -1))
 	input_height = ih if ih >= 0 else -1
 	smooth_scroll = bool(cfg.get_value("Disp", "SmoothMapScroll", true))
@@ -456,6 +469,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Disp", "ListX", list_pos.x)
 	cfg.set_value("Disp", "ListY", list_pos.y)
 	cfg.set_value("Disp", "MoveRepeatMs", move_repeat_ms)
+	cfg.set_value("Disp", "MoveRepeatStartMs", move_repeat_start_ms)
 	cfg.set_value("Disp", "InputHeight", input_height)
 	cfg.set_value("Log", "ScrollStop", scroll_stop)
 	cfg.set_value("Log", "LogAutoSave", log_auto_save)
@@ -485,4 +499,8 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Sound", "PlayBgm", play_bgm)
 	cfg.set_value("Sound", "PlayBgmDeactivate", play_bgm_deactivate)
 	cfg.set_value("MasterMagic", "MasterMagicMenu", master_magic_always)
+	# 診断用の WireTrace は、設定保存で消えると次回起動から
+	# 記録されなくなるため、有効な時だけ書き戻す。
+	if wire_trace:
+		cfg.set_value("Debug", "WireTrace", true)
 	return cfg.save(path) == OK

@@ -50,8 +50,10 @@ signal auto_register_ready
 
 ## 第2段: 移動の繰り返し(Philly classMoveCommand)。
 ## リピートのペーシング起点は「保持の初回送信」: 初回送信から
-## 設定間隔が経つとリピートが始まる。かつてあった押し始めの
-## 待ち (REPEAT_START_MS 200ms) は廃止した (第128段の改訂)。
+## 設定間隔が経つとリピートが始まる。ただし2歩目だけは
+## 押し始めから設定待ち (MoveRepeatStartMs、既定200ms) が
+## 経つまで出さない (第161段。1歩のつもりのタップで2歩
+## 進むのを防ぐ。3歩目以降は間隔だけが効く)。
 ## 設定間隔 0 のときは間隔ゲートなしで、地図フレームの到着
 ## ペースで送る。保険タイマー側はこの間隔が上限。
 const REPEAT_FALLBACK_MS := 500
@@ -331,6 +333,10 @@ var _bump_last_played := 0
 var _mouse_held := false
 var _mouse_hold_cursor := ""
 var _mouse_last_repeat := 0
+## 第161段: マウス長押しの押し始め時刻と、この保持で送った
+## 歩数。2歩目だけ押し始め待ちを掛ける判定に使う。
+var _mouse_press_start_msec := 0
+var _mouse_steps_sent := 0
 var _mouse_last_pos := Vector2.ZERO
 var _mouse_cursor_now := ""
 ## カーソル評価に使った、ポインタ位置以外の状態 (自セル・倍率・
@@ -353,6 +359,10 @@ var _last_repeat_send := 0
 ## 期限 (msec、0 = 保留なし) と、この保持でもう送ったか。
 var _held_step_pending_until := 0
 var _held_seq_sent := false
+## 第161段: 保持の押し始め時刻 (最初のキーが押された時刻) と、
+## この保持で送った歩数。2歩目だけ押し始め待ちを掛ける。
+var _held_press_start_msec := 0
+var _held_steps_sent := 0
 ## 第158段: 離しイベントの取りこぼし対策。リピート送信の前に
 ## 実際の押下状態と照合し、押されていない記録は捨てる。
 ## テスト用に実状態を固定する (-1/null=実状態)。
@@ -989,6 +999,8 @@ func _process(_delta: float) -> void:
 	if Time.get_ticks_msec() / 1000.0 < _stick_log_bottom_until:
 		_pin_log_bottom()
 	_ime_guard_poll()
+	_repeat_start_tick()
+	_mouse_repeat_start_tick()
 	_repeat_fallback_tick()
 	_mouse_repeat_fallback_tick()
 	_held_step_pending_tick()
@@ -1004,11 +1016,17 @@ func clear_held_moves() -> void:
 	_held_moves.clear()
 	_held_step_pending_until = 0
 	_held_seq_sent = false
+	_held_press_start_msec = 0
+	_held_steps_sent = 0
 	_mouse_held = false
+	_mouse_press_start_msec = 0
+	_mouse_steps_sent = 0
 
 
 func release_mouse_hold() -> void:
 	_mouse_held = false
+	_mouse_press_start_msec = 0
+	_mouse_steps_sent = 0
 
 
 func clear_held_input() -> void:
@@ -1197,6 +1215,9 @@ func _build_ui() -> void:
 	# 第158段: 入力欄へフォーカスが移る間に離しイベントを
 	# 取りこぼすと歩き続けるため、保持記録を仕切る。
 	input_box.focus_entered.connect(clear_held_moves)
+	# 第160段: IME 診断ログ用にフォーカスの出入りも残す。
+	input_box.focus_entered.connect(_ime_trace_focus_entered)
+	input_box.focus_exited.connect(_ime_trace_focus_exited)
 	input_split.add_child(input_box)
 	# 入力欄の枠は角丸にする(地はテーマのものを複製して使う。
 	# 大声をやめた時に戻せるよう、複製を持っておく)。
@@ -5898,6 +5919,8 @@ func press_held_move(key_event: InputEventKey, key: String, mods: String) -> voi
 	if _held_moves.is_empty():
 		# 新しい保持の始まり。まだこの保持では送っていない。
 		_held_seq_sent = false
+		_held_press_start_msec = Time.get_ticks_msec()
+		_held_steps_sent = 0
 	for i in range(_held_moves.size()):
 		if int(_held_moves[i]["code"]) == physical:
 			_held_moves.remove_at(i)
@@ -5924,6 +5947,8 @@ func release_held_move(key_event: InputEventKey) -> void:
 	# 保持は終わり。
 	if _held_moves.is_empty():
 		_held_seq_sent = false
+		_held_press_start_msec = 0
+		_held_steps_sent = 0
 
 
 func _on_move_key_pressed() -> void:
@@ -5990,6 +6015,7 @@ func _send_held_step() -> void:
 	# 滑って揺れていた。第123段)。
 	send_text("\n".join(commands))
 	_arm_bump_watch()
+	_held_steps_sent += 1
 	# 送った時刻がリピートのペーシング起点になる (初回送信も
 	# リピート送信も、ここを通る歩はすべて同じ扱い)。
 	_last_repeat_send = Time.get_ticks_msec()
@@ -6009,6 +6035,26 @@ static func repeat_ready(now: int, seq_sent: bool, last_send: int, interval_ms: 
 	## ことはない (初回の1歩との二重送信防止)。間隔は初回送信
 	## (または前回のリピート) からの経過で判定する。
 	return seq_sent and repeat_due(now, last_send, interval_ms)
+
+
+static func repeat_start_ready(now: int, press_start: int,
+		steps_sent: int, start_ms: int) -> bool:
+	## 第161段: 2歩目だけの押し始め待ち。送った歩数がちょうど
+	## 1歩の時だけ、押し始めから start_ms 経過を要求する。
+	## 待ち 0・押し始め不明 (0)・3歩目以降は常時可。タップ
+	## (〜200ms) では2歩目が出ず、長押しでは待ちを過ぎた
+	## 時点から従来の間隔で歩き続ける。
+	if steps_sent != 1 or start_ms <= 0 or press_start <= 0:
+		return true
+	return now - press_start >= start_ms
+
+
+func _repeat_start_ms() -> int:
+	## 2歩目の押し始め待ち (ms、第161段)。設定値を使い、
+	## 設定が無い時は既定値にする。
+	if _config != null:
+		return _config.move_repeat_start_ms
+	return PhiConfig.DEFAULT_MOVE_REPEAT_START_MS
 
 
 func _repeat_min_interval_ms() -> int:
@@ -6043,6 +6089,8 @@ func _prune_stale_held_moves() -> void:
 	_held_moves = kept
 	if _held_moves.is_empty():
 		_held_seq_sent = false
+		_held_press_start_msec = 0
+		_held_steps_sent = 0
 
 
 func _mouse_physically_pressed() -> bool:
@@ -6056,6 +6104,20 @@ func _prune_stale_mouse_hold() -> void:
 	## マウス長押しの記録を捨てる (離し取りこぼしの自己回復)。
 	if _mouse_held and not _mouse_physically_pressed():
 		_mouse_held = false
+		_mouse_press_start_msec = 0
+		_mouse_steps_sent = 0
+
+
+func _repeat_start_tick() -> void:
+	## 第161段: 地図到着が押し始め待ちの最中に来て2歩目が
+	## 止められた場合、待ち明けの時点で送る (次の地図や
+	## 500ms 保険まで待たせない)。2歩目が出た後は止まる。
+	if _held_moves.is_empty() or _held_steps_sent != 1:
+		return
+	if not repeat_start_ready(Time.get_ticks_msec(),
+			_held_press_start_msec, _held_steps_sent, _repeat_start_ms()):
+		return
+	_repeat_send_if_ready()
 
 
 func _repeat_send_if_ready() -> void:
@@ -6068,6 +6130,9 @@ func _repeat_send_if_ready() -> void:
 		return
 	var now := Time.get_ticks_msec()
 	if not repeat_ready(now, _held_seq_sent, _last_repeat_send, _repeat_min_interval_ms()):
+		return
+	if not repeat_start_ready(now, _held_press_start_msec,
+			_held_steps_sent, _repeat_start_ms()):
 		return
 	_send_held_step()
 
@@ -6610,6 +6675,8 @@ func handle_mouse_button(ev: InputEventMouseButton) -> void:
 			_start_mouse_hold(ev)
 		else:
 			_mouse_held = false
+			_mouse_press_start_msec = 0
+			_mouse_steps_sent = 0
 			_end_list_drag()
 			_end_toolbar_drag()
 			_end_float_drag()
@@ -6666,6 +6733,8 @@ func _start_mouse_hold(ev: InputEventMouseButton) -> void:
 		return
 	_mouse_held = true
 	_mouse_hold_cursor = cursor
+	_mouse_press_start_msec = Time.get_ticks_msec()
+	_mouse_steps_sent = 0
 	_mouse_send_step()
 
 
@@ -6681,8 +6750,20 @@ func _mouse_send_step() -> void:
 	# (第123段)。
 	send_text("\n".join(commands))
 	_arm_bump_watch()
+	_mouse_steps_sent += 1
 	# キー経路と同じく、送った時刻がリピートのペーシング起点。
 	_mouse_last_repeat = Time.get_ticks_msec()
+
+
+func _mouse_repeat_start_tick() -> void:
+	## 第161段: マウス長押しも2歩目だけ押し始め待ち。待ち明け
+	## の時点で送る (キー経路の _repeat_start_tick と同じ)。
+	if not _mouse_held or _mouse_steps_sent != 1:
+		return
+	if not repeat_start_ready(Time.get_ticks_msec(),
+			_mouse_press_start_msec, _mouse_steps_sent, _repeat_start_ms()):
+		return
+	_mouse_repeat_send_if_ready()
 
 
 func _mouse_repeat_send_if_ready() -> void:
@@ -6699,6 +6780,9 @@ func _mouse_repeat_send_if_ready() -> void:
 		return
 	var now := Time.get_ticks_msec()
 	if not repeat_due(now, _mouse_last_repeat, _repeat_min_interval_ms()):
+		return
+	if not repeat_start_ready(now, _mouse_press_start_msec,
+			_mouse_steps_sent, _repeat_start_ms()):
 		return
 	# 押している間にマウスが動いたら、方向を追いかける。
 	# 有効範囲の外の位置では方向を変えない (範囲外の位置が
@@ -6820,17 +6904,84 @@ const IME_GUARD_WINDOW_MS := 150
 const IME_DELETE_INTENT_MS := 300
 
 
+## 第160段: IME 診断ログ。Windows 新 IME で確定文字が
+## TextEdit へ届く前に落ちている疑い (第159段が効かなかった
+## ため) を実機で確定するための記録で、既存の WireTrace
+## ([Debug] WireTrace=true) が有効な時だけ、変換文字列の
+## 遷移・本文の差分・キー時点の状態を wire_*.log へ残す。
+## 入力中の文字列そのものを含むので、診断時はダミー文で
+## 再現してもらう前提 (確認手順書に明記)。
+static func ime_trace_escape(text: String) -> String:
+	var out := text.replace("\\", "\\\\").replace("\"", "\\\"")
+	out = out.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+	if out.length() > 200:
+		out = out.substr(0, 200) + "..."
+	return out
+
+
+static func ime_trace_codepoints(text: String) -> String:
+	var parts: Array[String] = []
+	var n := mini(text.length(), 64)
+	for i in range(n):
+		parts.append("%04X" % text.unicode_at(i))
+	if text.length() > n:
+		parts.append("...")
+	return ",".join(parts)
+
+
+func _ime_trace_enabled() -> bool:
+	return _config != null and _config.wire_trace and session != null
+
+
+func _ime_trace(line: String) -> void:
+	if not _ime_trace_enabled():
+		return
+	# _flush_wire_trace の同期を待たずに記録できるようにする。
+	session.wire_trace = true
+	session.trace_text("IME " + line)
+
+
+func ime_debug_state() -> String:
+	## キー記録 (main.gd) に添える、その時点の IME/本文の状態。
+	var ime_text := _ime_guard_last_ime_text
+	if _ime_test_forced < 0 and DisplayServer.has_feature(DisplayServer.FEATURE_IME):
+		ime_text = DisplayServer.ime_get_text()
+	var body := input_box.text if input_box != null else ""
+	var caret := _input_caret_offset()
+	var sel := input_box.has_selection() if input_box != null else false
+	var focus := input_box.has_focus() if input_box != null else false
+	return "ime=\"%s\" ime_cp=%s body=\"%s\" body_len=%d caret=%d sel=%s focus=%s" % [
+		ime_trace_escape(ime_text), ime_trace_codepoints(ime_text),
+		ime_trace_escape(body), body.length(), caret, str(sel), str(focus)]
+
+
+func _ime_trace_focus_entered() -> void:
+	_ime_trace("FOCUS in " + ime_debug_state())
+
+
+func _ime_trace_focus_exited() -> void:
+	_ime_trace("FOCUS out " + ime_debug_state())
+
+
 func _notification(what: int) -> void:
 	if what == MainLoop.NOTIFICATION_OS_IME_UPDATE \
 			and DisplayServer.has_feature(DisplayServer.FEATURE_IME):
-		_ime_guard_note_change(DisplayServer.ime_get_text(), Time.get_ticks_msec())
+		_ime_guard_note_change(DisplayServer.ime_get_text(),
+			Time.get_ticks_msec(), "notify")
 
 
-func _ime_guard_note_change(new_ime_text: String, now: int) -> void:
+func _ime_guard_note_change(new_ime_text: String, now: int,
+		source: String = "poll") -> void:
 	if new_ime_text == _ime_guard_last_ime_text:
 		return
+	var old_ime_text := _ime_guard_last_ime_text
 	_ime_guard_last_ime_text = new_ime_text
 	_ime_guard_last_change_msec = now
+	_ime_trace("UPDATE src=%s ime=\"%s\"->\"%s\" cp=%s->%s %s" % [
+		source, ime_trace_escape(old_ime_text),
+		ime_trace_escape(new_ime_text),
+		ime_trace_codepoints(old_ime_text),
+		ime_trace_codepoints(new_ime_text), ime_debug_state()])
 
 
 func _ime_guard_poll() -> void:
@@ -6923,6 +7074,16 @@ func _on_input_text_changed() -> void:
 	var new_text := input_box.text
 	var old_text := _ime_guard_prev_text
 	_ime_guard_prev_text = new_text
+	# 第160段: 本文へ入った/本文から消えた分をそのまま残す。
+	# 確定候補が本文へ入り切っていない (末尾1文字不足) 形は
+	# ここで見える。復旧ガードが戻した分も restoring=true で
+	# 別行になる。
+	_ime_trace("TEXT body=\"%s\"->\"%s\" len=%d->%d restoring=%s pre_sel=%s del_intent_age=%d %s" % [
+		ime_trace_escape(old_text), ime_trace_escape(new_text),
+		old_text.length(), new_text.length(), str(_ime_guard_restoring),
+		str(_ime_pre_selection),
+		Time.get_ticks_msec() - _ime_delete_intent_msec,
+		ime_debug_state()])
 	if _ime_guard_restoring or old_text.is_empty():
 		return
 	var pos := _single_char_deletion_pos(old_text, new_text)
@@ -6942,6 +7103,8 @@ func _on_input_text_changed() -> void:
 
 
 func _restore_deleted_char(old_text: String, deleted_text: String, pos: int) -> void:
+	_ime_trace("RESTORE pos=%d ch=\"%s\" %s" % [pos,
+		ime_trace_escape(old_text.substr(pos, 1)), ime_debug_state()])
 	_ime_guard_restoring = false
 	if input_box == null:
 		return
