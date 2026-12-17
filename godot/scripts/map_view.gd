@@ -528,8 +528,21 @@ func _draw_automap() -> void:
 			clipped.size * cell_px)
 		draw_texture_rect_region(tex, dst, clipped)
 	# 境界通行の記録を線で描く (東境界・南境界)。
-	for pos_v in seg.edges.keys():
+	# 記録が増えるほど全件走査が重くなるので、表示範囲
+	# (63x63) より記録が多い時は範囲内だけ引く (第157段)。
+	var edge_positions: Array = []
+	if seg.edges.size() > AUTOMAP_CELLS * AUTOMAP_CELLS:
+		for ey in range(_automap_pos.y - half, _automap_pos.y + half + 1):
+			for ex in range(_automap_pos.x - half, _automap_pos.x + half + 1):
+				var ep := Vector2i(ex, ey)
+				if seg.edges.has(ep):
+					edge_positions.append(ep)
+	else:
+		edge_positions = seg.edges.keys()
+	for pos_v in edge_positions:
 		var pos: Vector2i = pos_v
+		if absi(pos.x - _automap_pos.x) > half or absi(pos.y - _automap_pos.y) > half:
+			continue
 		var packed := int(seg.edges[pos])
 		var cell_left := rect.position + Vector2(
 			pos.x - _automap_pos.x + half, pos.y - _automap_pos.y + half) * cell_px
@@ -3502,7 +3515,27 @@ func _name_mask_style(z: float) -> StyleBoxFlat:
 
 # -- 戦闘の演出 ---------------------------------------------------------------
 
+func needs_animation() -> bool:
+	## 毎フレーム描き直す必要があるか (第157段)。Main の
+	## フレームレート調整が、演出・スクロール中だけ上限を
+	## 上げ、静止中は落とすための判定。時刻計算型の演出
+	## なので、落としている間に状態が壊れることはない。
+	if _scroll_t < 1.0 or _now() <= _grow_drive_until:
+		return true
+	if not _pet_hop_at.is_empty() and _pet_hop_active():
+		return true
+	return not (_floats.is_empty() and _flashes.is_empty() and _swings.is_empty() and _slashes.is_empty() and _bolts.is_empty() and _impacts.is_empty() and _casts.is_empty() and _ghosts.is_empty() and _bubbles.is_empty() and _disp_magics.is_empty() and _v6_casts.is_empty() and not _shake_active and not _fx_any_active())
+
+
 func _process(_delta: float) -> void:
+	# 非表示タブの地図は描かない (第157段)。Philly は
+	# アクティブなタブしか描かない。演出の期限切れだけ
+	# 進めておけば、戻った時に古い絵は残らない。
+	if not is_visible_in_tree():
+		_scroll_t = 1.0
+		if needs_animation():
+			_expire_effects()
+		return
 	# 拡大の追いかけ: 期限までは、収まる余地がある時に要求を
 	# 出し直して1段階ずつ収まる倍率へ近づける。
 	if _now() <= _grow_drive_until and size.x >= 1.0 and size.y >= 1.0:

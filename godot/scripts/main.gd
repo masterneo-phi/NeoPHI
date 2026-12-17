@@ -19,6 +19,15 @@ extends Control
 ##   --chip-dir ~/workspace/phi-option-data/chip_tofup
 ##   --chara-dir ~/workspace/phi-option-data/chara_tofup
 
+## フレームレート調整 (第157段)。Philly はイベント駆動で
+## 必要な時だけ描くが、Godot はフレーム駆動なので、上限を
+## 付けて近づける。演出・スクロール・入力の直後は
+## ACTIVE_FPS、静止が続いたら IDLE_FPS まで落とす。
+## 地図データの到着は最大約5回/秒、歩行アニメは500ms
+## 切替なので、30fps でも見た目はほぼ変わらない。
+const ACTIVE_FPS := 30
+const IDLE_FPS := 15
+const IDLE_AFTER_MSEC := 2000
 const DEFAULT_HOST := "127.0.0.1"
 const DEFAULT_PORT := 20017
 const DEFAULT_ID := "guest"
@@ -247,9 +256,14 @@ var _common_bases_cache: Array[String] = []
 var _common_bases_ready := false
 var _fx_demo := false
 var _fx_demo_in := 2.0
+var _last_input_msec := 0
+var _applied_max_fps := 0
 
 
 func _ready() -> void:
+	Engine.max_fps = ACTIVE_FPS
+	_applied_max_fps = ACTIVE_FPS
+	_last_input_msec = Time.get_ticks_msec()
 	var args := _user_args()
 	_no_config = args.has("no-config")
 	if args.has("config"):
@@ -1910,27 +1924,38 @@ func _refresh_tab_titles() -> void:
 		var title := tab.tab_title()
 		if tab.unread:
 			title = "! " + title
-		button.text = title
-		button.set_pressed_no_signal(tab == _active_tab())
+		# 変わっていないものは付け直さない (第157段)。テーマ
+		# 上書きの付け外しは再描画とレイアウトを誘発するので、
+		# タブ切替のたびに全ボタンへやると切替が重くなる。
+		if button.text != title:
+			button.text = title
+		var is_active := tab == _active_tab()
+		if button.button_pressed != is_active:
+			button.set_pressed_no_signal(is_active)
 		# 選択中のタブは青くして見分けやすくする。
-		if tab == _active_tab():
-			button.add_theme_stylebox_override("normal", _active_tab_box())
-			button.add_theme_stylebox_override("hover", _active_tab_box())
-			button.add_theme_stylebox_override("pressed", _active_tab_box())
-			button.add_theme_color_override("font_color", Color.WHITE)
-			button.add_theme_color_override("font_hover_color", Color.WHITE)
-			button.add_theme_color_override("font_pressed_color", Color.WHITE)
-		else:
-			button.remove_theme_stylebox_override("normal")
-			button.remove_theme_stylebox_override("hover")
-			button.remove_theme_stylebox_override("pressed")
-			button.remove_theme_color_override("font_color")
-			button.remove_theme_color_override("font_hover_color")
-			button.remove_theme_color_override("font_pressed_color")
+		if is_active != bool(entry.get("title_active", false)) \
+				or not entry.has("title_active"):
+			entry["title_active"] = is_active
+			if is_active:
+				button.add_theme_stylebox_override("normal", _active_tab_box())
+				button.add_theme_stylebox_override("hover", _active_tab_box())
+				button.add_theme_stylebox_override("pressed", _active_tab_box())
+				button.add_theme_color_override("font_color", Color.WHITE)
+				button.add_theme_color_override("font_hover_color", Color.WHITE)
+				button.add_theme_color_override("font_pressed_color", Color.WHITE)
+			else:
+				button.remove_theme_stylebox_override("normal")
+				button.remove_theme_stylebox_override("hover")
+				button.remove_theme_stylebox_override("pressed")
+				button.remove_theme_color_override("font_color")
+				button.remove_theme_color_override("font_hover_color")
+				button.remove_theme_color_override("font_pressed_color")
 		# 未接続のタブは薄く出す。
-		button.modulate = Color(0.55, 0.55, 0.55) if not tab.is_session_open() and not tab.host.is_empty() else Color(1, 1, 1)
+		var want_modulate := Color(0.55, 0.55, 0.55) if not tab.is_session_open() and not tab.host.is_empty() else Color(1, 1, 1)
 		if tab.host.is_empty() and tab.player_name().is_empty():
-			button.modulate = Color(0.55, 0.55, 0.55)
+			want_modulate = Color(0.55, 0.55, 0.55)
+		if button.modulate != want_modulate:
+			button.modulate = want_modulate
 
 
 func _switch_tab(delta: int) -> void:
@@ -4350,6 +4375,13 @@ func _input(event: InputEvent) -> void:
 	## Tab が GUI のフォーカス移動に奪われて届かないことがある。
 	## 全体にかかるキー(Ctrl+Tab・Shift+F6・Alt+G)はここで取り、
 	## 残りはアクティブなタブに渡す。
+	# 入力があったらフレームレートを戻す (第157段)。
+	# マウス移動は細かく来るので、ボタンとキーだけ数える。
+	if event is InputEventKey or event is InputEventMouseButton:
+		_last_input_msec = Time.get_ticks_msec()
+		if _applied_max_fps != ACTIVE_FPS:
+			_applied_max_fps = ACTIVE_FPS
+			Engine.max_fps = ACTIVE_FPS
 	var tab := _active_tab()
 	var mouse_event := event as InputEventMouseButton
 	if mouse_event != null:
@@ -4530,7 +4562,25 @@ func _on_alt_confirm_ok() -> void:
 	_pending_alt_action = ""
 
 
+static func fps_for(idle_msec: int, animating: bool) -> int:
+	## 静止時間と演出の有無から上限fpsを決める (第157段)。
+	if animating or idle_msec < IDLE_AFTER_MSEC:
+		return ACTIVE_FPS
+	return IDLE_FPS
+
+
 func _process(delta: float) -> void:
+	# フレームレート調整 (第157段)。アクティブタブの地図が
+	# 演出・スクロール中でなく、入力も止まっていれば落とす。
+	# 受信処理は各タブの _process が回すので、IDLE_FPS でも
+	# 地図到着 (約5回/秒) より速く捌ける。
+	var fps_tab := _active_tab()
+	var animating := fps_tab != null and fps_tab.map_view != null \
+			and fps_tab.map_view.needs_animation()
+	var want_fps := fps_for(Time.get_ticks_msec() - _last_input_msec, animating)
+	if want_fps != _applied_max_fps:
+		_applied_max_fps = want_fps
+		Engine.max_fps = want_fps
 	# BGM ゲートの開閉に追随する (第74段)。重い処理の間は
 	# 一時停止し、落ち着いたら再開する。
 	var gate_tab := _active_tab()

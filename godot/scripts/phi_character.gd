@@ -882,7 +882,7 @@ func _process(_delta: float) -> void:
 	# 前のフレームで追加した行のレイアウトが落ち着いている
 	# ここで最下部へ合わせる (追加の直後に合わせると、バー
 	# の最大値が古いまま半端な位置で止まるため。第63段)。
-	if _pin_bottom_pending:
+	if _pin_bottom_pending and _is_active:
 		_pin_bottom_pending = false
 		_pin_log_bottom()
 	# バースト中は poll_burst が 1 フレームに複数回受信を回す
@@ -967,6 +967,12 @@ func _process(_delta: float) -> void:
 		_v6_synced = now_v6
 		refresh_toolbar_states()
 		v6_state_changed.emit()
+	# 非アクティブタブでは、受信と記録だけ回して表示系の
+	# 毎フレーム処理を止める (第157段。Philly は非アクティブ
+	# タブを描かない)。キー長押し・マウス移動・カーソルは
+	# アクティブタブでしか起きない。
+	if not _is_active:
+		return
 	if Time.get_ticks_msec() / 1000.0 < _stick_log_bottom_until:
 		_pin_log_bottom()
 	_repeat_fallback_tick()
