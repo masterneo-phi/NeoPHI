@@ -180,9 +180,10 @@ func _part2_gate() -> void:
 	queue.clear()
 	tab.set("_ime_test_forced", 1)
 	_check(tab.ime_composing(), "freeze forced composing")
-	# 矢印は、入力欄にフォーカスがある間は変換中でも TextEdit の
-	# キャレット移動に譲る (handle_key は扱わない。第145段)。
-	_check(not tab.handle_key(_key(KEY_UP, KEY_UP)), "freeze arrow goes to the input box while composing and focused")
+	# 第159段: 入力欄フォーカス時の矢印は文節移動として捨てる。
+	# TextEdit のキャレット移動にすると、続けて打った時に
+	# 確定済みの最後の1文字が消えることがある。
+	_check(tab.handle_key(_key(KEY_UP, KEY_UP)), "freeze arrow swallowed while composing and focused (stage 159)")
 	_check(tab.get("_held_moves").is_empty(), "freeze no held move while composing")
 	# Tab は変換中でもフォーカス切替として働く (第145段)。
 	# ここが直っていないと、残存した変換文字列から抜け出せない。
@@ -190,7 +191,7 @@ func _part2_gate() -> void:
 	_check(not tab.input_box.has_focus(), "freeze tab releases focus while composing")
 	_check(tab.handle_key(_key(KEY_TAB)), "freeze tab toggles back while composing")
 	_check(tab.input_box.has_focus(), "freeze focus kept while composing")
-	_check(not tab.handle_key(_key(KEY_ENTER)), "freeze enter passes while composing")
+	_check(tab.handle_key(_key(KEY_ENTER)), "freeze enter swallowed while composing (stage 159)")
 	_check(queue.is_empty(), "freeze nothing sent while composing")
 	# 変換が解けて、新しい発言を送るサイクルが回ると回復する。
 	tab.set("_ime_test_forced", 0)
@@ -255,10 +256,10 @@ func _part4_gate() -> void:
 	# 離すと保留中の1歩が送られる (第77段)。ここでは消費する。
 	_check_eq(queue.size(), 1, "fix tap sends one step while composing")
 	queue.clear()
-	# Tab で入力欄へ移り、矢印はキャレット移動に譲る。
+	# Tab で入力欄へ移ると、矢印は文節移動として捨てる (第159段)。
 	_check(tab.handle_key(_key(KEY_TAB)), "fix tab grabs focus while composing")
 	_check(tab.input_box.has_focus(), "fix focus in the input box")
-	_check(not tab.handle_key(_key(KEY_LEFT)), "fix arrow goes to the input box while composing and focused")
+	_check(tab.handle_key(_key(KEY_LEFT)), "fix arrow swallowed while composing and focused (stage 159)")
 	_check(tab.get("_held_moves").is_empty(), "fix no held move while composing and focused")
 	# Esc で入力欄から抜けられる。
 	_check(tab.handle_key(_key(KEY_ESCAPE)), "fix escape handled while composing")
@@ -266,7 +267,7 @@ func _part4_gate() -> void:
 	# Enter と文字キーは変換中は従来どおり守る (第79段・第88段)。
 	tab.input_box.grab_focus()
 	tab.input_box.text = "てすと"
-	_check(not tab.handle_key(_key(KEY_ENTER)), "fix enter still passes while composing")
+	_check(tab.handle_key(_key(KEY_ENTER)), "fix enter swallowed while composing (stage 159)")
 	_check(queue.is_empty(), "fix nothing sent by enter while composing")
 	tab.input_box.release_focus()
 	var a_ev := _key(KEY_A)

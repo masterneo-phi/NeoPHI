@@ -69,14 +69,16 @@ func _test_ime_guard() -> void:
 	# (1) 変換中を固定すると、Enter は送信にならない。
 	tab.set("_ime_test_forced", 1)
 	_check(tab.ime_composing(), "s79 forced composing")
-	_check(not tab.handle_key(_key(KEY_ENTER)), "s79 enter passes while composing")
+	# 第159段: 変換確定の Enter は送信にも改行にもせず捨てる。
+	_check(tab.handle_key(_key(KEY_ENTER)), "s79 enter swallowed while composing (stage 159)")
 	_check_eq(queue, [], "s79 nothing sent while composing")
 	_check_eq(tab.input_box.text, "こんにちは", "s79 text untouched while composing")
 	# (2) 変換中も、移動キーや文字キーは横取りしない。ただし
 	# Tab だけは第145段で例外になった: 変換文字列が残ったまま
 	# になるとフォーカス切替まで死んで抜け出せなくなるため、
 	# Tab は変換中でもフォーカス切替として働く。
-	_check(not tab.handle_key(_key(KEY_UP, KEY_UP)), "s79 move passes while composing")
+	# 第159段: 入力欄フォーカス時の矢印は文節移動として捨てる。
+	_check(tab.handle_key(_key(KEY_UP, KEY_UP)), "s79 arrow swallowed while composing and focused (stage 159)")
 	_check(not tab.handle_key(_key(KEY_W, KEY_W)), "s79 W passes while composing")
 	_check(tab.handle_key(_key(KEY_TAB)), "s79 tab toggles while composing (stage 145)")
 	_check(not tab.input_box.has_focus(), "s79 tab releases focus while composing (stage 145)")

@@ -877,6 +877,7 @@ func _try_talk_add_recall(code: String, shift: bool, ctrl: bool, alt: bool, meta
 	var last_start := text.length() - lines[lines.size() - 1].length()
 	if last_start < _history_boundary:
 		return false
+	_ime_mark_delete_intent()
 	input_box.text = text.substr(0, last_start) + _talk_add
 	_history_boundary = PhiInputHistory.clamp_boundary(input_box.text, _history_boundary)
 	var last := maxi(input_box.get_line_count() - 1, 0)
@@ -987,6 +988,7 @@ func _process(_delta: float) -> void:
 		return
 	if Time.get_ticks_msec() / 1000.0 < _stick_log_bottom_until:
 		_pin_log_bottom()
+	_ime_guard_poll()
 	_repeat_fallback_tick()
 	_mouse_repeat_fallback_tick()
 	_held_step_pending_tick()
@@ -1189,6 +1191,9 @@ func _build_ui() -> void:
 	input_box.placeholder_text = "入力欄 (Enter で送信、Shift+Enter で改行、Esc で移動キーへ、Tab で入力欄へ)"
 	input_box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	input_box.gui_input.connect(_on_input_gui_input)
+	# 第159段: 変換直後に確定済みの最後の1文字が消える
+	# (Windows 実機報告) の復旧ガード用に、本文の変化を見る。
+	input_box.text_changed.connect(_on_input_text_changed)
 	# 第158段: 入力欄へフォーカスが移る間に離しイベントを
 	# 取りこぼすと歩き続けるため、保持記録を仕切る。
 	input_box.focus_entered.connect(clear_held_moves)
@@ -6237,6 +6242,7 @@ func _advance_history(sent_line: String = "") -> void:
 
 func clear_input_history() -> void:
 	## 履歴部分だけを消し、下書きは残す。再発言の対象も消す。
+	_ime_mark_delete_intent()
 	_last_sent_text = ""
 	var result := PhiInputHistory.clear_history(input_box.text, _history_boundary)
 	input_box.text = str(result["text"])
@@ -6352,6 +6358,7 @@ func _on_tag_popup_pressed(id: int, popup: PopupMenu) -> void:
 	if data.has("action"):
 		match str(data["action"]):
 			"cut":
+				_ime_mark_delete_intent()
 				input_box.cut()
 			"copy":
 				input_box.copy()
@@ -6441,6 +6448,7 @@ func _on_copy_popup_pressed(id: int) -> void:
 func set_input_draft(text: String) -> void:
 	## 入力欄の内容を丸ごと下書きとして入れ替える
 	## (ログ編集の「発言欄にコピー」用)。
+	_ime_mark_delete_intent()
 	input_box.text = text
 	_history_boundary = PhiInputHistory.clamp_boundary(input_box.text, 0)
 	var last := maxi(input_box.get_line_count() - 1, 0)
@@ -6783,7 +6791,178 @@ func ime_composing() -> bool:
 	## IME が変換中 (未確定の文字列がある) か (第79段)。
 	if _ime_test_forced >= 0:
 		return _ime_test_forced == 1
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_IME):
+		return false
 	return not DisplayServer.ime_get_text().is_empty()
+
+
+## 第159段: Windows で、変換後に続けて打ち込むと確定済みの
+## 最後の1文字が消えるという実機報告への対策。TextEdit は
+## 変換中のキー (矢印・Backspace 等) を自分でも処理してしまい
+## (gui_input に IME のガードが無い)、IME 更新時には選択範囲を
+## 消す作りなので、変換操作のキーがアプリ側へ届く環境では
+## キャレット移動・選択・削除が二重に効いて確定済み文字を
+## 壊し得る。対策は2層:
+## (1) 変換中・入力欄フォーカス時の編集キーは IME のものとして
+##     横取りして捨てる (ime_swallow_key)。確定文字 (unicode)
+##     は通す。Tab・Esc の脱出路 (第145段) は残す。
+## (2) それでも変換の切れ目で本文から1文字だけが、削除の
+##     意図を示すキー無しに消えたら、その文字を戻す
+##     (_on_input_text_changed)。選択範囲を IME 入力で置き換える
+##     場合は、変換前に選択があったことを覚えて邪魔しない。
+var _ime_guard_prev_text := ""
+var _ime_guard_last_ime_text := ""
+var _ime_guard_last_change_msec := -100000
+var _ime_delete_intent_msec := -100000
+var _ime_pre_selection := false
+var _ime_guard_restoring := false
+const IME_GUARD_WINDOW_MS := 150
+const IME_DELETE_INTENT_MS := 300
+
+
+func _notification(what: int) -> void:
+	if what == MainLoop.NOTIFICATION_OS_IME_UPDATE \
+			and DisplayServer.has_feature(DisplayServer.FEATURE_IME):
+		_ime_guard_note_change(DisplayServer.ime_get_text(), Time.get_ticks_msec())
+
+
+func _ime_guard_note_change(new_ime_text: String, now: int) -> void:
+	if new_ime_text == _ime_guard_last_ime_text:
+		return
+	_ime_guard_last_ime_text = new_ime_text
+	_ime_guard_last_change_msec = now
+
+
+func _ime_guard_poll() -> void:
+	## 変換中でない間の選択有無を覚える (選択を IME 入力で
+	## 置き換える正規の削除をガードが戻さないため)。
+	if input_box == null:
+		return
+	if not ime_composing():
+		_ime_pre_selection = input_box.has_selection()
+		# 本文の直接代入 (送信後の履歴化など) は text_changed を
+		# 出さないことがあるため、変換中でない間に同期しておく。
+		if not _ime_guard_restoring:
+			_ime_guard_prev_text = input_box.text
+	if _ime_test_forced < 0 and DisplayServer.has_feature(DisplayServer.FEATURE_IME):
+		_ime_guard_note_change(DisplayServer.ime_get_text(), Time.get_ticks_msec())
+
+
+func _ime_mark_delete_intent() -> void:
+	_ime_delete_intent_msec = Time.get_ticks_msec()
+
+
+func note_input_key(key_event: InputEventKey) -> void:
+	## 削除の意図を示すキーを覚える (第159段)。変換中の
+	## Backspace/Delete は IME の変換操作であって確定済み本文の
+	## 削除ではないので、意図として数えない。変換が終わって
+	## からの Backspace は通常どおり本文を消せる。
+	if not key_event.pressed:
+		return
+	if input_box == null or not input_box.has_focus():
+		return
+	if ime_composing():
+		return
+	var kc := key_event.keycode
+	var pc := key_event.physical_keycode
+	if kc == KEY_BACKSPACE or pc == KEY_BACKSPACE or kc == KEY_DELETE or pc == KEY_DELETE:
+		_ime_mark_delete_intent()
+	elif key_event.ctrl_pressed and (kc == KEY_X or pc == KEY_X or kc == KEY_Z or pc == KEY_Z or kc == KEY_W or pc == KEY_W):
+		_ime_mark_delete_intent()
+
+
+func ime_swallow_key(key_event: InputEventKey) -> bool:
+	## 変換中・入力欄フォーカス時に、IME の操作キーとして
+	## 捨てるべきキーか (第159段)。矢印・Home/End・PageUp/Down
+	## は文節移動/候補選択、Backspace/Delete は変換文字列の
+	## 編集、Enter は変換確定、Space は変換開始/候補送りで、
+	## どれも TextEdit が処理するとキャレット移動・選択・
+	## 本文削除・改行・空白挿入になってしまう。確定文字を
+	## 運ぶイベント (unicode が空白より大きい) は通すので、
+	## 確定した漢字・かな・全角空白はそのまま入る。
+	if input_box == null or not input_box.has_focus():
+		return false
+	if key_event.unicode >= 0x21:
+		return false
+	var kc := key_event.keycode
+	var pc := key_event.physical_keycode
+	for code in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END,
+			KEY_PAGEUP, KEY_PAGEDOWN, KEY_BACKSPACE, KEY_DELETE,
+			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if kc == code or pc == code:
+			return true
+	return false
+
+
+func _single_char_deletion_pos(old_text: String, new_text: String) -> int:
+	## new が old から1文字だけ抜けた形なら、その位置。違うなら -1。
+	if new_text.length() != old_text.length() - 1:
+		return -1
+	var caret_pos := _input_caret_offset()
+	if caret_pos >= 0 and caret_pos < old_text.length() \
+			and old_text.substr(0, caret_pos) + old_text.substr(caret_pos + 1) == new_text:
+		return caret_pos
+	var pos := 0
+	while pos < new_text.length() and old_text.substr(pos, 1) == new_text.substr(pos, 1):
+		pos += 1
+	if old_text.substr(0, pos) + old_text.substr(pos + 1) == new_text:
+		return pos
+	return -1
+
+
+func _input_caret_offset() -> int:
+	if input_box == null:
+		return -1
+	var offset := 0
+	for i in range(input_box.get_caret_line()):
+		offset += input_box.get_line(i).length() + 1
+	return offset + input_box.get_caret_column()
+
+
+func _on_input_text_changed() -> void:
+	var new_text := input_box.text
+	var old_text := _ime_guard_prev_text
+	_ime_guard_prev_text = new_text
+	if _ime_guard_restoring or old_text.is_empty():
+		return
+	var pos := _single_char_deletion_pos(old_text, new_text)
+	if pos < 0:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _ime_delete_intent_msec <= IME_DELETE_INTENT_MS:
+		return
+	if _ime_pre_selection:
+		return
+	if not ime_composing() and now - _ime_guard_last_change_msec > IME_GUARD_WINDOW_MS:
+		return
+	# 変換の切れ目で、削除キーの意図無しに1文字消えた。
+	# 確定済み文字の消失として戻す (第159段)。
+	_ime_guard_restoring = true
+	_restore_deleted_char.call_deferred(old_text, new_text, pos)
+
+
+func _restore_deleted_char(old_text: String, deleted_text: String, pos: int) -> void:
+	_ime_guard_restoring = false
+	if input_box == null:
+		return
+	var cur := input_box.text
+	var ch := old_text.substr(pos, 1)
+	if cur != deleted_text:
+		# 復旧までに続きが打たれている場合は、消えた位置の
+		# 前後がそのまま残っている時だけ差し戻す。
+		if not cur.begins_with(deleted_text.substr(0, pos)):
+			return
+		if cur.substr(pos, 1) == ch and cur.length() > deleted_text.length():
+			return
+	var before := cur.substr(0, pos)
+	var line := before.count("\n")
+	var col := pos - (before.rfind("\n") + 1)
+	input_box.set_caret_line(line, true, true, 0, false)
+	input_box.set_caret_column(col)
+	_ime_guard_restoring = true
+	input_box.insert_text_at_caret(ch)
+	_ime_guard_restoring = false
+	_ime_guard_prev_text = input_box.text
 
 
 func ime_nav_passthrough(key_event: InputEventKey) -> bool:
@@ -6836,8 +7015,17 @@ func handle_key(key_event: InputEventKey) -> bool:
 	## ただし Tab・Esc・矢印だけは変換中でも通す (第145段、
 	## ime_nav_passthrough)。変換文字列の残存で操作全体が
 	## 凍るのを防ぐためで、Enter や文字キーは従来どおり守る。
-	if ime_composing() and not ime_nav_passthrough(key_event):
-		return false
+	note_input_key(key_event)
+	if ime_composing():
+		# 変換操作のキーは IME のもの。入力欄にフォーカスが
+		# ある間は TextEdit にも渡さない (第159段。矢印で
+		# キャレット/選択が動き、続けて打つと確定済みの
+		# 最後の1文字が消える実機報告への対策)。地図側に
+		# フォーカスがある時の矢印は従来どおり移動になる。
+		if ime_swallow_key(key_event):
+			return true
+		if not ime_nav_passthrough(key_event):
+			return false
 	var code := PhiKeys.code_name_for(key_event.keycode, key_event.physical_keycode, key_event.unicode)
 	var shift := key_event.shift_pressed
 	var ctrl := key_event.ctrl_pressed
