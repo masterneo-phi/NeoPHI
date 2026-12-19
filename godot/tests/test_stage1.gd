@@ -416,6 +416,8 @@ func _make_temp_skin() -> String:
 	_write_tmp(root.path_join("Skins/Mine/Buttons/Index.txt"), Cp932.encode("// コメント\nwidth\t= 20\nheight\t= 20\nEquip = Equip.bmp\nMissing = Missing.bmp\n"))
 	_write_tmp(root.path_join("Skins/Mine/Buttons/Equip.bmp"), _make_bmp24(2, 2, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 128, 128]]))
 	_write_tmp(root.path_join("Skins/Mine/Buttons/NoImage.bmp"), _make_bmp24(2, 2, [[1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3]]))
+	# Index.txt に行は無いが BMP だけあるボタン (M21x15 未表示の再現)
+	_write_tmp(root.path_join("Skins/Mine/Buttons/Unlisted.bmp"), _make_bmp24(2, 2, [[200, 100, 50], [200, 100, 50], [200, 100, 50], [200, 100, 50]]))
 	# Style
 	_write_tmp(root.path_join("Skins/Mine/Style/Menu.txt"), Cp932.encode(";コメント\non,ファイル\noff,魔法\n"))
 	_write_tmp(root.path_join("Skins/Mine/Style/Log.css"), "body { background: white; color: black; }\n.class_system_ok { color: teal; }\n.class_system_ng { color: red; }\n".to_utf8_buffer())
@@ -447,6 +449,11 @@ func _test_game_assets_skin() -> void:
 		_check_color((missing as ImageTexture).get_image().get_pixel(0, 0), 1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0, "assets button icon noimage pixels")
 	# Index.txt に無いアクションも NoImage.bmp になる
 	_check(assets.button_icon("NotListed") != null, "assets button icon unlisted noimage")
+	# Index.txt に行が無くても <アクション名>.bmp があればそれを使う
+	var unlisted: Variant = assets.button_icon("Unlisted")
+	_check(unlisted != null, "assets button icon unlisted bmp found")
+	if unlisted != null:
+		_check_color((unlisted as ImageTexture).get_image().get_pixel(0, 0), 200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0, "assets button icon unlisted bmp pixels")
 	# Images
 	_check(assets.skin_image("Direction") != null, "assets skin image found")
 	_check_eq(assets.skin_image("NoSuchImage"), null, "assets skin image missing")

@@ -492,8 +492,11 @@ func button_size() -> Vector2i:
 
 
 func button_icon(action_name: String) -> Variant:
-	## ツールバーボタンの絵。BMP が無ければ `NoImage.bmp`、それも
-	## 無ければ null。透過色は Teal。
+	## ツールバーボタンの絵。`Buttons/Index.txt` に行が無くても
+	## `Buttons/<アクション名>.bmp` があればそれを使う (Index.txt が
+	## 古いスキンでも、新しいボタンの絵が NoImage に落ちないため。
+	## 2026-12-19 の M21x15 アイコン未表示の再発防止)。BMP が
+	## 無ければ `NoImage.bmp`、それも無ければ null。透過色は Teal。
 	var key := "button?" + action_name
 	var cached: Variant = _cache.get(key)
 	if cached != null:
@@ -505,6 +508,9 @@ func button_icon(action_name: String) -> Variant:
 		var rel := "Buttons/" + str(file_name)
 		if safe_rel("Skins/%s/%s" % [skin, rel]) and not is_lanu(str(file_name)):
 			path = _skin_file(rel)
+	if path == null and safe_name(action_name + ".bmp") \
+			and not is_lanu(action_name + ".bmp"):
+		path = _skin_file("Buttons/" + action_name + ".bmp")
 	if path == null:
 		path = _skin_file("Buttons/NoImage.bmp")
 	if path == null:
