@@ -126,12 +126,13 @@ func _static_checks() -> void:
 		check(PhiKeys.key_send(code, false, false, true) == str(alt_expect[code]), "key_send alt: " + code)
 	check(PhiKeys.key_send("KeyT", false, false, true) == "", "key_send alt KeyT is toggle, not send")
 	check(PhiKeys.key_send("Digit5", false, false, true) == "", "key_send alt Digit5 is cast, not send")
-	# マップサイズは Option+Shift+数字 (Shift+Alt)。
+	# マップサイズは Option+Shift+数字 (Shift+Alt)。5x5 は廃止。
 	var shift_alt_expect := {
-		"Digit5": "#ex-map size=40", "Numpad5": "#ex-map size=40",
 		"Digit7": "#ex-map size=57", "Numpad7": "#ex-map size=57",
 		"Digit9": "#ex-map size=121", "Numpad9": "#ex-map size=121",
 	}
+	check(PhiKeys.key_send("Digit5", true, false, true) == "", "key_send shiftAlt Digit5 removed")
+	check(PhiKeys.key_send("Numpad5", true, false, true) == "", "key_send shiftAlt Numpad5 removed")
 	for code in shift_alt_expect:
 		check(PhiKeys.key_send(code, true, false, true) == str(shift_alt_expect[code]), "key_send shiftAlt: " + code)
 	# 超魔法データ: 全項目に処理できる step がある。

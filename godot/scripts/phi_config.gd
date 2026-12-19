@@ -10,7 +10,9 @@ extends RefCounted
 ## [Connection] Host, Port … Philly の .phirc 相当。ID は保存しない
 ##   (ID は起動引数か既定の guest を使う)。
 ## [Skin] SkinName … Philly.ini 互換(起動時のみ有効なのと同じ扱い)。
-## [Map] MapSize (40=5x5, 57=7x7, 121=11x11), MapStyle (solid/turn)。
+## [Map] MapSize (57=7x7, 121=11x11, 315=新マップ21x15),
+## MapStyle (solid/turn)。新マップは北固定専用で、回転の間は
+## 11x11 回転表示に落ちる (希望の 315 は保持する)。
 ## [Disp] WindowWidth, WindowHeight … 起動時の窓の大きさ。
 ## [Disp] SplitOffset … 地図とログの分割位置(地図側の幅ピクセル)。
 ##   0 以下なら未設定で、初回は地図 55%・ログ 45% にする。
@@ -51,7 +53,7 @@ const DEFAULT_PATH := "user://NeoPHI.ini"
 const DEFAULT_HOST := "127.0.0.1"
 const DEFAULT_PORT := 20017
 const DEFAULT_SKIN := "Mine"
-const DEFAULT_MAP_SIZE := 121
+const DEFAULT_MAP_SIZE := 315
 const DEFAULT_MAP_STYLE := "solid"
 const DEFAULT_WINDOW_WIDTH := 1280
 const DEFAULT_WINDOW_HEIGHT := 1024
@@ -325,8 +327,14 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	var s := str(cfg.get_value("Skin", "SkinName", DEFAULT_SKIN)).strip_edges()
 	skin = s if not s.is_empty() else DEFAULT_SKIN
 	var ms := int(cfg.get_value("Map", "MapSize", DEFAULT_MAP_SIZE))
-	# 旧 81 (9x9) の設定は仕様削除に伴い既定の 121 (11x11) になる。
-	map_size = ms if ms == 40 or ms == 57 or ms == 121 else DEFAULT_MAP_SIZE
+	# 旧 40 (5x5) はモード廃止に伴い 57 (7x7) へ、旧 81 (9x9) は
+	# 既定の新マップ 315 (21x15) へ移行する。
+	if ms == 40:
+		map_size = 57
+	elif ms == 57 or ms == 121 or ms == 315:
+		map_size = ms
+	else:
+		map_size = DEFAULT_MAP_SIZE
 	var mst := str(cfg.get_value("Map", "MapStyle", DEFAULT_MAP_STYLE)).strip_edges().to_lower()
 	map_style = mst if mst == "solid" or mst == "turn" else DEFAULT_MAP_STYLE
 	map_zoom_mode = 1 if int(cfg.get_value("Map", "ZoomMode", 0)) == 1 else 0
@@ -396,6 +404,10 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	var ih := int(cfg.get_value("Disp", "InputHeight", -1))
 	input_height = ih if ih >= 0 else -1
 	smooth_scroll = bool(cfg.get_value("Disp", "SmoothMapScroll", true))
+	# 旧「デッドゾーンカメラ」トグル (第164段の試作) が on なら、
+	# 新マップ 21x15 を希望する設定へ移行する (保存時は書かない)。
+	if bool(cfg.get_value("Map", "DeadZoneCamera", false)):
+		map_size = 315
 	scroll_stop = bool(cfg.get_value("Log", "ScrollStop", false))
 	log_auto_save = bool(cfg.get_value("Log", "LogAutoSave", false))
 	wire_trace = bool(cfg.get_value("Debug", "WireTrace", false))

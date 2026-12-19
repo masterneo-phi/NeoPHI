@@ -155,10 +155,9 @@ const _ALT_SEND := {
 }
 
 ## Shift+Alt+キー。マップサイズ (ユーザーの指定:
-## Option+Shift+5/7/9)。
+## Option+Shift+7/9。5x5 は廃止、新マップ 21x15 は
+## 表示メニューから選ぶ)。
 const _SHIFT_ALT_SEND := {
-	"Digit5": "#ex-map size=40",
-	"Numpad5": "#ex-map size=40",
 	"Digit7": "#ex-map size=57",
 	"Numpad7": "#ex-map size=57",
 	"Digit9": "#ex-map size=121",

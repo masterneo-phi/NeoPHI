@@ -132,16 +132,16 @@ func _run() -> void:
 	check(cfg2.load_file(path), "config load")
 	check(cfg2.map_size == 121, "config roundtrip keeps 121")
 	DirAccess.remove_absolute(path)
-	# 旧 81 (9x9) の設定は仕様削除に伴い 121 で読み戻される
+	# 旧 81 (9x9) の設定は仕様削除に伴い既定の 315 で読み戻される
 	cfg.map_size = 81
 	check(cfg.save_file(path), "config save (old 81)")
 	var cfg3 := PhiConfig.new()
 	check(cfg3.load_file(path), "config load (old 81)")
-	check(cfg3.map_size == 121, "old 81 config migrates to 121")
+	check(cfg3.map_size == 315, "old 81 config migrates to 315")
 	DirAccess.remove_absolute(path)
 
-	# (7) 既定は 11x11 (新規設定では MapSize=121)
-	check(PhiConfig.new().map_size == 121, "fresh config defaults to 121")
+	# (7) 既定は新マップ (新規設定では MapSize=315)
+	check(PhiConfig.new().map_size == 315, "fresh config defaults to 315")
 	check(PhiSession.new().map_size == 121, "fresh session defaults to 121")
 
 	# (8) 未対応サーバへのフォールバック (第68段改): 121 を試して

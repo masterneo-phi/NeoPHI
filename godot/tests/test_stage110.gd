@@ -130,11 +130,18 @@ func _test_text_keys() -> void:
 	_check(tab.handle_key(_key(KEY_T, 0, false, true)), "s110 Alt+T handled 2")
 	_check_eq(captured, ["MSolid"], "s110 Alt+T toggles to solid")
 	tab.session.map_style = "solid"
-	# (13) Shift+Alt+5 (Option+Shift+5): 5x5 マップへ。
-	# Alt+5 単独は Philly 本来の詠唱 (Main が処理) なので
-	# handle_key では何も送らない。
+	# (13) Shift+Alt+5 (Option+Shift+5): 5x5 モード廃止で何も
+	# しない。Alt+5 単独は Philly 本来の詠唱 (Main が処理)
+	# なので handle_key では何も送らない。Shift+Alt+7/9 は
+	# メニュー選択と同じアクションとして飛ぶ。
 	_check(not tab.handle_key(_key(KEY_5, 0, false, true)), "s110 Alt+5 is cast (Main), not size")
 	_check_eq(queue, [], "s110 nothing sent for Alt+5")
-	_check(tab.handle_key(_key(KEY_5, 0, true, true)), "s110 Shift+Alt+5 handled")
-	_check_eq(queue, ["#ex-map size=40"], "s110 Shift+Alt+5 sends size=40")
+	_check(not tab.handle_key(_key(KEY_5, 0, true, true)), "s110 Shift+Alt+5 removed")
+	_check_eq(queue, [], "s110 nothing sent for Shift+Alt+5")
+	captured.clear()
+	_check(tab.handle_key(_key(KEY_7, 0, true, true)), "s110 Shift+Alt+7 handled")
+	_check_eq(captured, ["M7x7"], "s110 Shift+Alt+7 is M7x7 action")
+	captured.clear()
+	_check(tab.handle_key(_key(KEY_9, 0, true, true)), "s110 Shift+Alt+9 handled")
+	_check_eq(captured, ["M11x11"], "s110 Shift+Alt+9 is M11x11 action")
 	queue.clear()

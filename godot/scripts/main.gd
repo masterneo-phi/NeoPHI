@@ -97,7 +97,7 @@ var _ma_left_item := -1
 var _ma_right_item := -1
 var _master_magic_button: MenuButton = null
 var _map_mode_popup: PopupMenu = null
-var _m5_item := -1
+var _m21_item := -1
 var _m7_item := -1
 var _m11_item := -1
 var _mturn_item := -1
@@ -521,14 +521,14 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 						_ma_left_item = align_index
 					"MapAlignRight":
 						_ma_right_item = align_index
-			elif action_name == "M5x5" or action_name == "M7x7" or action_name == "M11x11" or action_name == "MTurn" or action_name == "MSolid":
+			elif action_name == "M21x15" or action_name == "M7x7" or action_name == "M11x11" or action_name == "MTurn" or action_name == "MSolid":
 				# 地図モードは排他なのでラジオチェックで出す。
 				popup.add_radio_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_map_mode_popup = popup
 				var mode_index := popup.get_item_index(item_id)
 				match action_name:
-					"M5x5":
-						_m5_item = mode_index
+					"M21x15":
+						_m21_item = mode_index
 					"M7x7":
 						_m7_item = mode_index
 					"M11x11":
@@ -925,7 +925,12 @@ func _apply_args(args: Dictionary) -> void:
 	var char_id: String = args.get("id", DEFAULT_ID)
 	_startup_connect = args.has("id") or args.has("keytest")
 	if args.has("map-size"):
-		_startup_map_size = int(args["map-size"])
+		# 旧 40 (5x5) は 7x7 へ移行し、知らない値は設定に従う。
+		var ms_arg := int(args["map-size"])
+		if ms_arg == 40:
+			_startup_map_size = 57
+		elif ms_arg == 57 or ms_arg == 121 or ms_arg == 315:
+			_startup_map_size = ms_arg
 	var style_arg := str(args.get("map-style", "")).to_lower()
 	if style_arg == "turn" or style_arg == "solid":
 		_startup_map_style = style_arg
@@ -1377,15 +1382,16 @@ func _connect_character(host: String, port: int, char_id: String, display_name: 
 func _connect_tab(tab: PhiCharacter, host: String, port: int, char_id: String, use_startup: bool = false) -> void:
 	## タブを接続する。地図の大きさ・様式は、初回の自動接続だけ
 	## コマンドライン引数を優先し、あとは設定の値を使う。
-	# 11x11 希望でも、接続はまず 7x7 で始める (第68段改)。
+	# 希望が 11x11 / 新マップ 21x15 でも、接続はまず 7x7 で
+	# 始めて落ち着いてから希望を要求する (第68段改・第164段)。
 	tab.session.desired_map_size = _config.map_size
-	tab.session.map_size = 57 if _config.map_size == 121 else _config.map_size
+	tab.session.map_size = 57
 	tab.session.map_style = _config.map_style
 	tab.session.disp_magic = _config.disp_magic
 	if use_startup:
 		if _startup_map_size > 0:
 			tab.session.desired_map_size = _startup_map_size
-			tab.session.map_size = 57 if _startup_map_size == 121 else _startup_map_size
+			tab.session.map_size = 57
 		if not _startup_map_style.is_empty():
 			tab.session.map_style = _startup_map_style
 	# ドメイン対応: 登録キャラにドメイン記録があれば、ソケットは
@@ -1490,8 +1496,8 @@ func _update_action_states() -> void:
 		_mm_always_popup.set_item_checked(_mm_always_item, _config.master_magic_always)
 	if _map_mode_popup != null:
 		# 地図モードのチェックは設定(現在のモード)に合わせる。
-		if _m5_item >= 0:
-			_map_mode_popup.set_item_checked(_m5_item, _config.map_size == 40)
+		if _m21_item >= 0:
+			_map_mode_popup.set_item_checked(_m21_item, _config.map_size == 315)
 		if _m7_item >= 0:
 			_map_mode_popup.set_item_checked(_m7_item, _config.map_size == 57)
 		if _m11_item >= 0:
@@ -2607,27 +2613,29 @@ func _do_action(action_name: String) -> void:
 
 func _remember_map_mode(action_name: String, tab: PhiCharacter) -> void:
 	## 地図モードの変更は設定に覚えて、次回ログイン時にも使う。
+	## 送信そのものは tab.do_send_action が済ませてある。ここでは
+	## 希望 (設定) とセッションの希望・様式だけを合わせる。
+	## 今この接続で要求中の大きさ (session.map_size) は上書き
+	## しない: 新マップ希望でも回転中・未対応で落ちた接続では
+	## 11x11 が実効で、希望の 315 は設定に残して次に再試行する。
 	match action_name:
-		"M5x5":
-			_config.map_size = 40
-			if _config.map_style != "turn":
-				# 5x5 は北固定にできない (常に向きで回る) ので、
-				# 様式も回転へ自動で切り替える (ユーザーの指定)。
-				# 接続中はサーバへも style=turn を送る。
-				_config.map_style = "turn"
-				if tab.is_session_open():
-					tab.do_send_action("MTurn")
 		"M7x7":
 			_config.map_size = 57
 		"M11x11":
 			_config.map_size = 121
+		"M21x15":
+			# 新マップは北固定専用。選んだら様式も北固定にする。
+			_config.map_size = 315
+			_config.map_style = "solid"
 		"MTurn":
+			# 回転を選んでも新マップ希望は消さない。実効は
+			# 11x11 回転表示に落ち、北固定へ戻すと再要求する。
 			_config.map_style = "turn"
 		"MSolid":
 			_config.map_style = "solid"
 		_:
 			return
-	tab.session.map_size = _config.map_size
+	tab.session.desired_map_size = _config.map_size
 	tab.session.map_style = _config.map_style
 	_save_config()
 	_update_action_states()

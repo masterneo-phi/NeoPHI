@@ -182,7 +182,7 @@ func _test_config() -> void:
 	_check_eq(cfg.host, "127.0.0.1", "config default host")
 	_check_eq(cfg.port, 20017, "config default port")
 	_check_eq(cfg.skin, "Mine", "config default skin")
-	_check_eq(cfg.map_size, 121, "config default map size")
+	_check_eq(cfg.map_size, 315, "config default map size")
 	_check_eq(cfg.map_style, "solid", "config default map style")
 	_check_eq(cfg.window_width, 1280, "config default window width")
 	_check_eq(cfg.window_height, 1024, "config default window height")
@@ -202,7 +202,7 @@ func _test_config() -> void:
 	cfg.host = "192.0.2.1"
 	cfg.port = 20018
 	cfg.skin = "TestSkin"
-	cfg.map_size = 40
+	cfg.map_size = 315
 	cfg.map_style = "turn"
 	cfg.window_width = 900
 	cfg.window_height = 700
@@ -223,7 +223,7 @@ func _test_config() -> void:
 	_check_eq(cfg2.host, "192.0.2.1", "config roundtrip host")
 	_check_eq(cfg2.port, 20018, "config roundtrip port")
 	_check_eq(cfg2.skin, "TestSkin", "config roundtrip skin")
-	_check_eq(cfg2.map_size, 40, "config roundtrip map size")
+	_check_eq(cfg2.map_size, 315, "config roundtrip map size")
 	_check_eq(cfg2.map_style, "turn", "config roundtrip map style")
 	_check_eq(cfg2.window_width, 900, "config roundtrip window width")
 	_check_eq(cfg2.window_height, 700, "config roundtrip window height")
@@ -248,7 +248,7 @@ func _test_config() -> void:
 	_check_eq(cfg3.host, "127.0.0.1", "config bad host")
 	_check_eq(cfg3.port, 20017, "config bad port")
 	_check_eq(cfg3.skin, "Mine", "config bad skin")
-	_check_eq(cfg3.map_size, 121, "config bad map size")
+	_check_eq(cfg3.map_size, 315, "config bad map size")
 	_check_eq(cfg3.map_style, "solid", "config bad map style")
 	_check_eq(cfg3.window_width, 1280, "config bad window width")
 	_check_eq(cfg3.window_height, 1024, "config bad window height")
@@ -273,7 +273,7 @@ func _test_config() -> void:
 
 	cfg2.reset()
 	_check_eq(cfg2.host, "127.0.0.1", "config reset host")
-	_check_eq(cfg2.map_size, 121, "config reset map size")
+	_check_eq(cfg2.map_size, 315, "config reset map size")
 	_check_eq(cfg2.scroll_stop, false, "config reset scroll stop")
 
 
@@ -535,7 +535,7 @@ func _test_actions() -> void:
 	# IME の変換開始キーが閉じたメニューのアクセラレータを
 	# 発動させてしまうため)。実際のキー処理は _input 側にある。
 	_check_eq(PhiActions.accelerator_for("Cast1"), 0, "accel Cast1 removed (stage111)")
-	_check_eq(PhiActions.accelerator_for("M5x5"), 0, "accel M5x5 removed (stage111)")
+	_check_eq(PhiActions.accelerator_for("M21x15"), 0, "accel M21x15 none")
 	_check_eq(PhiActions.accelerator_for("MTurn"), 0, "accel MTurn removed (stage111)")
 	_check_eq(PhiActions.accelerator_for("MSolid"), 0, "accel MSolid removed (stage111)")
 	_check_eq(PhiActions.accelerator_for("Talk"), 0, "accel Talk removed (stage111)")
@@ -579,7 +579,8 @@ func _test_actions() -> void:
 	_check_eq(PhiActions.send_text_for("WizardEye"), "cast\nwizard eye", "actions wizard eye send")
 	_check_eq(PhiActions.send_text_for("WizardLock"), "cast\nwizard lock\nsee", "actions wizard lock send")
 	_check_eq(PhiActions.send_text_for("EagleEyeText"), "#ex-switch eagleeye=text\ncast\neagle eye\n#ex-switch eagleeye=form", "actions eagle eye text send")
-	_check_eq(PhiActions.send_text_for("M5x5"), "#ex-map size=40", "actions m5x5 send")
+	_check_eq(PhiActions.send_text_for("M21x15"), "#ex-map size=315", "actions m21x15 send")
+	_check(PhiActions.get_action("M5x5").is_empty(), "actions m5x5 removed")
 	_check_eq(PhiActions.send_text_for("M7x7"), "#ex-map size=57", "actions m7x7 send")
 	_check_eq(PhiActions.send_text_for("MTurn"), "#ex-map style=turn", "actions mturn send")
 	_check_eq(PhiActions.send_text_for("MSolid"), "#ex-map style=solid", "actions msolid send")
@@ -609,9 +610,9 @@ func _test_login_lines() -> void:
 	_check(lines.has("#ex-map size=121"), "login default size")
 	_check(lines.has("#ex-map style=solid"), "login default style")
 	_check(lines.has("#open guest"), "login open")
-	var lines40 := PhiSession.login_lines("guest", 40, "turn")
-	_check(lines40.has("#ex-map size=40"), "login size 40")
-	_check(lines40.has("#ex-map style=turn"), "login style turn")
+	var lines57 := PhiSession.login_lines("guest", 57, "turn")
+	_check(lines57.has("#ex-map size=57"), "login size 57")
+	_check(lines57.has("#ex-map style=turn"), "login style turn")
 	var lines_no_open := PhiSession.login_lines(null, 57, "solid")
 	_check(not lines_no_open.has("#open guest"), "login no open")
 

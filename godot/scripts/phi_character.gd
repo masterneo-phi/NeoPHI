@@ -376,7 +376,14 @@ var _held_last_direction := ""
 var _held_test_pressed_codes: Variant = null
 var _mouse_test_forced := -1
 var _map_dim_now := 0
+## 直近の地図フレームの盤面寸法。新マップ 21x15 は size=11 の
+## まま来るため、11x11 との区別に使う (第164段)。
+var _map_w_now := 0
+var _map_h_now := 0
 var _bigmap_fell_back := false
+## この接続で新マップ 21x15 が未対応と分かり 11x11 へ落とした
+## か。希望は保持し、世界移動・選び直しで再試行する。
+var _newmap_fell_back := false
 var _map_style_now := ""
 var _loud := false
 var _loud_all := false
@@ -957,7 +964,7 @@ func _process(_delta: float) -> void:
 			_save_flush_acc = 0.0
 			_flush_log_save()
 	var now_open := session.is_open()
-	# 接続が開いたら 11x11 の試行を仕切り直す (第68段改)。
+	# 接続が開いたら地図モードの試行を仕切り直す (第68段改)。
 	if now_open and not _bigmap_open_seen:
 		_bigmap_open_seen = true
 		_on_bigmap_session_opened()
@@ -2936,26 +2943,96 @@ func _on_input_split_dragged(offset: int) -> void:
 
 # -- 接続 --------------------------------------------------------------------
 
-func _do_fallback_bigmap() -> void:
-	## 11x11 を諦めて 7x7 を要求し直す (この接続だけ)。
+func _desired_map_size() -> int:
+	## 希望する地図モード (57/121/315)。セッションに無ければ
+	## 設定、それも無ければ既定の 121。
+	if session != null and session.desired_map_size in [57, 121, 315]:
+		return session.desired_map_size
+	if _config != null and _config.map_size in [57, 121, 315]:
+		return _config.map_size
+	return 121
+
+
+func _effective_map_size() -> int:
+	## この接続で実際に要求すべき大きさ。新マップ (315) は
+	## 北固定専用なので回転中は 11x11 に落とし、この接続で
+	## 未対応と分かった場合も 11x11 (さらに未対応なら 7x7) に
+	## 落とす。希望そのものは変えないので、北固定へ戻す・
+	## 次の世界へ行く、で再試行できる。
+	var want := _desired_map_size()
+	if want == 315 and (session.map_style == "turn" or _newmap_fell_back):
+		want = 121
+	if want >= 121 and _bigmap_fell_back:
+		want = 57
+	return want
+
+
+func _do_fallback_bigmap(send_request: bool = true) -> void:
+	## 11x11 を諦めて 7x7 に落とす (この接続だけ)。
 	## v6 モードでは大きさの概念が違うので何もしない。
 	if session != null and session.v6_mode:
 		return
 	_bigmap_fell_back = true
 	_bigmap_upgrade_pending = false
 	_bigmap_attempts = 0
+	_bigmap_watch_since = 0
 	session.map_size = 57
-	session.send_line("#ex-map size=57")
+	if send_request:
+		session.send_line("#ex-map size=57")
 	log_message("system", "このサーバは 11x11 マップに未対応のため、7x7 マップで表示します")
 
 
-## 11x11 の試し方 (第68段の 9x9 方式を 2026-11-20 に移行):
-## 最初から 121 を要求すると、未対応サーバでは無視されて
-## 5x5 になり、後から送る落とし直しもログイン直後の状態では
-## 届かないことがある。そこで、まず 7x7 (57) で入って表示を
-## 確保し、接続が落ち着いてから 121 を試す。121 が届かなければ
-## 数回送り直し、それでも来なければ 7x7 のまま確定する
-## (表示は最初から 7x7 なので、諦めても画面は変わらない)。
+func _do_fallback_newmap(send_request: bool) -> void:
+	## 新マップ 21x15 を諦めて 11x11 に落とす (この接続だけ)。
+	## 希望の 315 は保持するので、次の世界では再試行する。
+	## send_request が false の時は、サーバが既に 121 へ落とした
+	## 返事 (`#ex-map size=121`) を受けた場合で、送り直さない。
+	if session != null and session.v6_mode:
+		return
+	_newmap_fell_back = true
+	_bigmap_upgrade_pending = false
+	_bigmap_watch_since = 0
+	if send_request:
+		_bigmap_attempts = 1
+		session.send_line("#ex-map size=121")
+	else:
+		_bigmap_attempts = 0
+		session.map_size = 121
+	log_message("system", "この世界は新マップ 21x15 に未対応のため、11x11 マップで表示します")
+
+
+func _on_map_size_reply(reply: int) -> void:
+	## サーバが実際に適用した大きさの返事 (`#ex-map size=`)。
+	## 315 要求に 121 が返ったら新マップ未対応としてこの接続
+	## だけ 11x11 へ落とす (希望は保持)。121 要求に 57 が
+	## 返ったら 11x11 未対応として 7x7 へ落とす。
+	if session == null or session.v6_mode:
+		return
+	if reply == session.map_size:
+		_bigmap_watch_since = 0
+		return
+	if session.map_size == 315 and reply == 121:
+		_do_fallback_newmap(false)
+	elif session.map_size == 315 and reply == 57:
+		_do_fallback_newmap(true)
+	elif session.map_size == 121 and reply == 57:
+		_do_fallback_bigmap(false)
+	elif reply in [57, 121, 315]:
+		# それ以外の返事はサーバ側の実寸として追随する。
+		session.map_size = reply
+		_bigmap_watch_since = 0
+
+
+## 地図モードの試し方 (第68段改・第164段): ログイン・登録後・
+## 世界移動ではまず 7x7 (57) で入って表示を確保し、接続が
+## 落ち着いてから希望 (11x11 なら 121、新マップ 21x15 なら
+## 315。回転中の新マップ希望は 121) を要求する。フレームが
+## 届かなければ数回送り直し、それでも来なければ一段落とす
+## (315→121→57)。新マップ未対応の世界は 315 要求に
+## `#ex-map size=121` と返るので、その時点で即座に落とす。
+## 古いサーバは 315 を無視して 7x7 のままになるため、再送を
+## 尽くしたら 121 要求へフォールバックする。落としはこの
+## 接続だけに効き、希望は保持して次の世界で再試行する。
 const BIGMAP_UPGRADE_DELAY_MSEC := 800
 const BIGMAP_WATCHDOG_MSEC := 1500
 const BIGMAP_MAX_ATTEMPTS := 3
@@ -2966,14 +3043,26 @@ var _bigmap_open_seen := false
 
 
 func _on_bigmap_session_opened() -> void:
-	## 接続 (世界移動後の再接続を含む) が開くたびに、11x11 の
-	## 試行を仕切り直す。希望が 121 で現在値が小さい時は、
-	## まず今の大きさで入ってから昇格を試す。
+	## 接続 (世界移動後の再接続を含む) が開くたびに、地図
+	## モードの試行を仕切り直す。まず 7x7 で入っているので、
+	## 実効の希望がそれより大きければ昇格を試す。未対応で
+	## 落とした記録は持ち越さない (次の世界で再試行する)。
 	_bigmap_fell_back = false
+	_newmap_fell_back = false
 	_bigmap_attempts = 0
 	_bigmap_watch_since = 0
-	_bigmap_upgrade_pending = session != null \
-		and session.desired_map_size == 121 and session.map_size < 121
+	_bigmap_upgrade_pending = session != null and _register == null \
+		and _effective_map_size() > session.map_size
+
+
+func _map_target_reached() -> bool:
+	## 要求中の大きさのフレームが実際に届いているか。新マップ
+	## は size=11 のまま盤面 21x15 で来るので寸法で分ける。
+	if session.map_size == 315:
+		return _map_w_now == 21 and _map_h_now == 15
+	if session.map_size == 121:
+		return _map_dim_now == 11 and not (_map_w_now == 21 and _map_h_now == 15)
+	return true
 
 
 func _check_bigmap_watchdog(now_ms: int) -> void:
@@ -2986,24 +3075,39 @@ func _check_bigmap_watchdog(now_ms: int) -> void:
 		_bigmap_upgrade_pending = false
 		_bigmap_watch_since = 0
 		return
+	if _register != null:
+		# 新規登録の途中では要求しない。登録完了後に
+		# _finish_register が昇格を仕掛け直す。
+		_bigmap_upgrade_pending = false
+		_bigmap_watch_since = 0
+		return
 	if _bigmap_upgrade_pending:
 		if _bigmap_watch_since == 0:
 			_bigmap_watch_since = now_ms
 		elif now_ms - _bigmap_watch_since >= BIGMAP_UPGRADE_DELAY_MSEC:
 			_bigmap_upgrade_pending = false
 			_bigmap_watch_since = 0
-			_bigmap_attempts = 1
-			session.send_line("#ex-map size=121")
+			var target := _effective_map_size()
+			if target > session.map_size:
+				_bigmap_attempts = 1
+				session.send_line("#ex-map size=%d" % target)
 		return
-	if _bigmap_fell_back:
-		# 諦めた後に手動で 11x11 を選び直したら、試し直す。
-		if session.map_size == 121:
-			_bigmap_fell_back = false
-			_bigmap_attempts = 1
-			_bigmap_watch_since = 0
-		return
-	if session.map_size != 121 or _map_dim_now == 11:
+	# 落とした後に手入力などで選び直したら、試し直す。
+	# (メニュー・キー経由の選び直しは _apply_map_action が
+	# 記録を消して直接要求する)
+	if _newmap_fell_back and session.map_size == 315:
+		_newmap_fell_back = false
+		_bigmap_attempts = 1
 		_bigmap_watch_since = 0
+		return
+	if _bigmap_fell_back and session.map_size >= 121:
+		_bigmap_fell_back = false
+		_bigmap_attempts = 1
+		_bigmap_watch_since = 0
+		return
+	if session.map_size not in [121, 315] or _map_target_reached():
+		_bigmap_watch_since = 0
+		_bigmap_attempts = 0
 		return
 	if _bigmap_attempts == 0:
 		_bigmap_attempts = 1
@@ -3013,9 +3117,77 @@ func _check_bigmap_watchdog(now_ms: int) -> void:
 		_bigmap_watch_since = 0
 		if _bigmap_attempts < BIGMAP_MAX_ATTEMPTS:
 			_bigmap_attempts += 1
-			session.send_line("#ex-map size=121")
+			session.send_line("#ex-map size=%d" % session.map_size)
+		elif session.map_size == 315:
+			# 返事もフレームも無い (古いサーバが 315 を無視
+			# している) ので、11x11 要求へフォールバックする。
+			_do_fallback_newmap(true)
 		else:
 			_do_fallback_bigmap()
+
+
+func _apply_map_action(action_name: String) -> void:
+	## 表示メニュー・ツールバー・キーで地図モードを選んだ時の
+	## 送信。希望と様式をセッションへ反映し、実効の大きさを
+	## 要求する。設定への保存は Main の _remember_map_mode。
+	## - 新マップ (M21x15) は北固定専用なので様式も北固定にし、
+	##   style=solid の後に size=315 を送る。
+	## - 回転 (MTurn) を選ぶと新マップ希望でも 11x11 回転表示
+	##   へ落とす (希望は保持)。北固定 (MSolid) へ戻すと、
+	##   希望が新マップなら size=315 を再要求する。
+	## - 手動の選び直しは未対応の記録を消して再試行する。
+	var want := _desired_map_size()
+	var style := session.map_style
+	match action_name:
+		"M7x7":
+			want = 57
+		"M11x11":
+			want = 121
+		"M21x15":
+			want = 315
+			style = "solid"
+		"MTurn":
+			style = "turn"
+		"MSolid":
+			style = "solid"
+		_:
+			return
+	var prev_style := session.map_style
+	session.desired_map_size = want
+	session.map_style = style
+	_map_style_now = style
+	_bigmap_fell_back = false
+	_newmap_fell_back = false
+	_bigmap_upgrade_pending = false
+	_bigmap_watch_since = 0
+	var target := _effective_map_size()
+	# 様式アクション自体は、同値でも style= を送る (従来どおり。
+	# 北固定の選び直しが新マップ再要求の合図にもなる)。
+	var style_changed := style != prev_style \
+		or action_name in ["MTurn", "MSolid"]
+	# 様式だけの切替で実効の大きさが変わらない時は size= を
+	# 送らない。大きさの選択と、実効が変わる様式切替
+	# (新マップ⇔回転) では送る。
+	var send_size := action_name in ["M7x7", "M11x11", "M21x15"] \
+		or target != session.map_size
+	if target == 315:
+		if style_changed:
+			session.send_line("#ex-map style=solid")
+		if send_size:
+			if session.map_size == 40 or _map_dim_now == 5:
+				session.send_line("#ex-map size=57")
+			session.send_line("#ex-map size=315")
+	else:
+		if send_size:
+			if target > 57 and (session.map_size == 40 or _map_dim_now == 5):
+				# クラシック 5x5 から直接大きい地図を頼むと
+				# 未対応サーバで落とし直しが届かない事がある
+				# ため、まず 7x7 を挟む (第68段改)。
+				session.send_line("#ex-map size=57")
+			session.send_line("#ex-map size=%d" % target)
+		if style_changed:
+			session.send_line("#ex-map style=%s" % style)
+	_bigmap_attempts = 1 if target > 57 and send_size else 0
 
 
 ## 世界が変わる時 (新規接続・再接続・転送追随) に、前の世界の
@@ -3025,6 +3197,10 @@ func _check_bigmap_watchdog(now_ms: int) -> void:
 func _reset_map_state() -> void:
 	_world = ""
 	_area = ""
+	_map_dim_now = 0
+	_map_w_now = 0
+	_map_h_now = 0
+	_map_style_now = ""
 	# 幻影ビューは前の世界の演出なので持ち越さない (第152段)。
 	# 世界が変わったら pet/job/big/edge/scene/tod の再申告も
 	# 最初の地図でやり直す (ログイン申告時点ではキャラが
@@ -3069,11 +3245,12 @@ func _on_transfer_completed() -> void:
 	# 到着先で歩き続けないよう保持記録を仕切る。
 	clear_held_moves()
 	_reset_map_state()
-	# 地図の大きさも新しい世界で交渉し直す。接続は開いたまま
-	# 差し替わるので「開いた」検出が立たず、昇格試行は再武装
-	# されない。到着バーストは v6 滞在時の map_size (57) で
-	# 頼んでおり、放っておくと希望が 121 でも 7x7 に固まる
-	# (2026-11-27 実地報告)。開いた直後と同じ仕切り直しをする。
+	# 地図の大きさも新しい世界で交渉し直す。到着バーストは
+	# まず 7x7 (57) で頼んでおり、接続は開いたまま差し替わる
+	# ので「開いた」検出が立たず、昇格試行は再武装されない。
+	# 放っておくと希望が 121 / 315 でも 7x7 に固まる
+	# (2026-11-27 実地報告)。未対応で落とした記録も消し、
+	# 開いた直後と同じ仕切り直しをして希望を再試行する。
 	_on_bigmap_session_opened()
 	transfer_followed.emit(old_host, old_port)
 
@@ -3099,6 +3276,7 @@ func connect_to(p_host: String, p_port: int, p_char_id: String, p_connect_host: 
 	# 従来形式の対応表 (_mapset/_defines) も v6 の状態も同様。
 	_reset_map_state()
 	_bigmap_fell_back = false
+	_newmap_fell_back = false
 	_bigmap_watch_since = 0
 	_bigmap_attempts = 0
 	_bigmap_upgrade_pending = false
@@ -3124,7 +3302,9 @@ func connect_register(p_host: String, p_port: int, p_name: String, p_password: S
 	_register = PhiRegister.new(p_name, p_password, p_mail)
 	_register_display_name = p_display_name
 	_register_root = p_root
-	session.map_size = _config.map_size
+	# 登録後もまず 7x7 で入り、希望は完了後に要求する。
+	session.desired_map_size = _config.map_size
+	session.map_size = 57
 	session.map_style = _config.map_style
 	session.disp_magic = _config.disp_magic
 	session.has_login_override = true
@@ -3179,8 +3359,16 @@ func _finish_register() -> void:
 		log_message("system", "ID は %s として保存しました。この ID でログインします。" % display_name)
 	else:
 		log_message("error", "ID ファイル(.phirc)の保存に失敗しました。発行された ID は %s です。必ず控えてください。" % id)
+	session.map_size = 57
 	for line in PhiSession.post_register_lines(session.map_size, session.map_style, session.disp_magic):
 		session.send_line(line)
+	# 落ち着いてから希望 (121 / 315。回転中の新マップ希望は
+	# 121) を要求する。未対応の記録は持ち込まない。
+	_bigmap_fell_back = false
+	_newmap_fell_back = false
+	_bigmap_attempts = 0
+	_bigmap_watch_since = 0
+	_bigmap_upgrade_pending = _effective_map_size() > session.map_size
 	# 登録直後も v6 を検出する (通常ログインと同じプローブ)。
 	for line in session.v6_probe_lines():
 		session.send_line(line)
@@ -3529,6 +3717,9 @@ func _on_event(event: Dictionary) -> void:
 			else:
 				_demo_dim = MapView.grid_dim(int(event.get("size", 7)))
 			_map_dim_now = int(event.get("size", 0))
+			var dims_now := MapView.grid_dims(event)
+			_map_w_now = dims_now.x
+			_map_h_now = dims_now.y
 			if event.has("style"):
 				_map_style_now = str(event["style"])
 			_facing = int(event.get("dir", _facing))
@@ -3539,6 +3730,8 @@ func _on_event(event: Dictionary) -> void:
 			map_view.set_map_style(effective_map_style())
 			_feed_automap(event)
 			_repeat_on_map()
+		"mapSizeReply":
+			_on_map_size_reply(int(event.get("size", 0)))
 		"eagleEye":
 			_feed_automap(event)
 			_play_se("scan.wav")
@@ -5901,15 +6094,17 @@ func _fixup_classic_self(event: Dictionary) -> void:
 
 func north_fix_now() -> bool:
 	## 移動キー表を北固定にするか。Philly は「地図の大きさが 57 で
-	## 様式が回転でない時」に北固定表を使う。11x11 (121) も北固定では
-	## 同じ扱いにする。地図イベントの size はマスの数 (7 が 57、
-	## 5 が 40、11 が 121) なので、セッションのプロトコル値から戻す。
+	## 様式が回転でない時」に北固定表を使う。11x11 (121) と
+	## 新マップ 21x15 (315、size=11 で届く) も北固定では同じ
+	## 扱いにする。地図イベントの size はマスの数 (7 が 57、
+	## 5 がクラシック、11 が 121 / 315) なので、セッションの
+	## プロトコル値から戻す。
 	var dim := _map_dim_now
 	if dim <= 0:
 		match session.map_size:
 			40:
 				dim = 5
-			121:
+			121, 315:
 				dim = 11
 			_:
 				dim = 7
@@ -6340,11 +6535,13 @@ func send_greeting() -> void:
 func do_send_action(action_name: String) -> void:
 	## メニュー・ツールバーの送信アクション(Cast1〜Cast7 は
 	## 次のリストを抑える。Philly NextListCancel)。
-	# 11x11 へは、まず 7x7 を送ってから 121 を送る (第68段改の方式)。
-	if action_name == "M11x11" and session != null:
-		session.desired_map_size = 121
-		if session.map_size == 40:
-			session.send_line("#ex-map size=57")
+	# 地図モード (7x7 / 11x11 / 新マップ 21x15 / 回転 / 北固定)
+	# は希望・様式・実効の大きさの整合を取る専用処理へ。
+	if action_name in ["M7x7", "M11x11", "M21x15", "MTurn", "MSolid"] \
+			and session != null:
+		_note_sent(PhiActions.send_text_for(action_name))
+		_apply_map_action(action_name)
+		return
 	if action_name.length() == 5 and action_name.begins_with("Cast"):
 		_suppress_lists = 1
 	var was_list := _list_active
@@ -7456,6 +7653,14 @@ func handle_key(key_event: InputEventKey) -> bool:
 		action_requested.emit("Pay")
 		return true
 	var send := PhiKeys.key_send(code, shift, ctrl, alt, meta, true)
+	# 地図サイズのキー (Shift+Alt+7/9) はメニュー選択と同じく
+	# アクション経由にし、希望として設定にも覚える。
+	if send == "#ex-map size=57":
+		action_requested.emit("M7x7")
+		return true
+	if send == "#ex-map size=121":
+		action_requested.emit("M11x11")
+		return true
 	if not send.is_empty():
 		if code == "End" and not shift and not ctrl and not alt and not meta:
 			# End (unequip して先頭を外す) は、Python 版の

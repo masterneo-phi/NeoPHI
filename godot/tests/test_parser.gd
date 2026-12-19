@@ -9,10 +9,14 @@ const FIXTURE := "/home/hatch/workspace/phi-client-py/tests/fixtures/parser.json
 ## golden (wphi) と意図的に違う所。サーバは移動先が既定ポートの時
 ## `#ch-srv <host>` とポートを省いて送る (phi_data.cpp: port<=0)。
 ## NeoPHI のパーサは捨てずに DEFAULT_PORT (20017) で補う仕様なので、
-## この1ステップだけ期待値を NeoPHI 側の正しい出力に差し替える。
-## ここを外すと既知の失敗1件として残り続ける。
+## このステップだけ期待値を NeoPHI 側の正しい出力に差し替える。
+## また `#ex-map size=` の実寸返事は、新マップ 21x15 の
+## 未対応判定 (315 要求に 121 が返る) に使うためイベント化する
+## (第164段。wphi は読み捨てる)。
+## ここを外すと既知の失敗として残り続ける。
 const KNOWN_DIVERGENCES := {
 	"control[2]": [{"type": "worldTransfer", "state": "start", "server": "only:20017"}],
+	"map_style_pos_magnify[1]": [{"type": "mapSizeReply", "size": 57}],
 }
 
 

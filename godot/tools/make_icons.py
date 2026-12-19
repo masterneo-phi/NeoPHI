@@ -641,6 +641,19 @@ def icon_m9x9():
     return im
 
 
+def icon_m21x15():
+    im, d = canvas()
+    # 横長 21x15 の盤面。中央 7x7 の自由範囲を橙枠、自キャラを緑で示す
+    d.rectangle([0, 3, 19, 16], fill=(236, 241, 246), outline=K)
+    for x in (2, 5, 8, 11, 14, 17):
+        d.line([x, 3, x, 16], fill=(122, 132, 142))
+    for y in (6, 9, 12, 15):
+        d.line([0, y, 19, y], fill=(122, 132, 142))
+    d.rectangle([6, 6, 13, 13], outline=ORANGE)
+    d.rectangle([9, 9, 10, 10], fill=LGREEN)
+    return im
+
+
 def icon_check_update():
     im, d = canvas()
     # 青い円盤に白い下矢印 (新しい版を取りに行く印)
@@ -1168,6 +1181,7 @@ ICONS = {
     "M5x5": ("M5x5.bmp", icon_m5x5),
     "M7x7": ("M7x7.bmp", icon_m7x7),
     "M9x9": ("M9x9.bmp", icon_m9x9),
+    "M21x15": ("M21x15.bmp", icon_m21x15),
     "CheckUpdate": ("CheckUpdate.bmp", icon_check_update),
     "MTurn": ("MTurn.bmp", icon_mturn),
     "MSolid": ("MSolid.bmp", icon_msolid),
@@ -1213,7 +1227,7 @@ NEW_INDEX_ACTIONS = [
     "DispMagic", "DispMap", "LogDeleteFilter", "LogSave", "TalkAdd",
     "ImageWindow", "ShortcutConfig",
     "OpenConfigFolder", "VersionInfo", "PlayBGM", "UnewPanel",
-    "M9x9", "CheckUpdate",
+    "M9x9", "M21x15", "CheckUpdate",
     "OpenAll", "CloseAll", "PrevTab", "CharaEntry", "ImportCharacter",
     "MMMove", "MMNormal", "MMOperate", "MMCreate", "MMWorldStop",
     "MasterMagic", "MasterMagicAlways", "PlaySE", "SoundTest",

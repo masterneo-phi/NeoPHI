@@ -121,9 +121,9 @@ const ACTIONS := {
 	"LogSaveHtml": {"caption": "ログをHTMLで保存", "hint": "ログの保存形式を HTML にする (外すとテキスト形式)", "kind": "log-html-toggle"},
 	"LogDeleteFilter": {"caption": "削除フィルタ", "hint": "設定した正規表現に合う行をログに表示しない", "kind": "delete-filter-toggle"},
 	"ImageWindow": {"caption": "画像一覧", "hint": "ログ中の画像参照の一覧を開く(選ぶと取得して表示)", "kind": "image-window"},
-	"M5x5": {"caption": "5x5 マップモード [Shift+Alt+5]", "hint": "表示する地図を5x5マスにする [Shift+Alt+5]", "kind": "send", "send": "#ex-map size=40"},
 	"M7x7": {"caption": "7x7 マップモード [Shift+Alt+7]", "hint": "表示する地図を7x7マスにする [Shift+Alt+7]", "kind": "send", "send": "#ex-map size=57"},
 	"M11x11": {"caption": "11x11 マップモード [Shift+Alt+9]", "hint": "表示する地図を11x11マスにする [Shift+Alt+9]", "kind": "send", "send": "#ex-map size=121"},
+	"M21x15": {"caption": "新マップ 21x15", "hint": "表示する地図を新マップ 21x15 にする (中央7x7の中では地図固定で動き、範囲外はカメラが追う。北固定専用)", "kind": "send", "send": "#ex-map size=315"},
 	"MTurn": {"caption": "回転マップモード [Alt+T]", "hint": "自分の向きに合わせて地図を回転させる [Alt+T で切替]", "kind": "send", "send": "#ex-map style=turn"},
 	"MSolid": {"caption": "北固定マップモード [Alt+T]", "hint": "北を上に固定して地図を表示する [Alt+T で切替]", "kind": "send", "send": "#ex-map style=solid"},
 	"SSMap": {"caption": "マップ画像の保存", "hint": "地図だけの画像を ScreenShot フォルダに保存する", "kind": "screenshot"},
@@ -153,12 +153,12 @@ const MENUS := [
 	{"name": "操作", "items": ["NewPrivWindow", "Loud", "TalkAdd", "SayAllTabs", "-", "SetCG", "ActionSay", "FakeAction", "-", "SendMail", "ReadMail", "DelMail", "-", "ChatMode", "Address", "ServerVersion"]},
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
-	{"name": "表示", "items": ["M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
+	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
 	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
 ]
 
 ## ツールバーに並べるアクション。"-" は区切り。
-const TOOLBAR := ["Open", "Close", "-", "Equip", "Unequip", "Read", "Write", "Erase", "Get", "Put", "Use", "-", "Spells", "Hit", "Check", "NewPrivWindow", "Loud", "-", "Cast", "M11x11", "M7x7", "M5x5", "MSolid", "MTurn", "-", "SSMap", "-", "PlayBGM", "LogAutoSave", "LayoutToAllTabs", "-", "Level", "SetCG", "SendMail", "ReadMail", "DelMail", "ActionSay", "FakeAction", "DetectList", "AnalyzeList"]
+const TOOLBAR := ["Open", "Close", "-", "Equip", "Unequip", "Read", "Write", "Erase", "Get", "Put", "Use", "-", "Spells", "Hit", "Check", "NewPrivWindow", "Loud", "-", "Cast", "M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "-", "SSMap", "-", "PlayBGM", "LogAutoSave", "LayoutToAllTabs", "-", "Level", "SetCG", "SendMail", "ReadMail", "DelMail", "ActionSay", "FakeAction", "DetectList", "AnalyzeList"]
 
 
 ## メニュー項目の右端に表示するショートカット（アクセラレータ）。

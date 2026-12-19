@@ -338,8 +338,8 @@ func _test_session_probe() -> void:
 	check(lines.has("#ex-switch move=diag"), "probe move=diag")
 	s.desired_map_size = 57
 	check(s.v6_probe_lines().has("#ex-map mapsets=16 view=25 19"), "probe 57 view")
-	s.desired_map_size = 40
-	check(s.v6_probe_lines().has("#ex-map mapsets=16 view=15 11"), "probe 40 view")
+	s.desired_map_size = 315
+	check(s.v6_probe_lines().has("#ex-map mapsets=16 view=33 25"), "probe 315 view")
 
 
 func _test_mapview_geometry() -> void:

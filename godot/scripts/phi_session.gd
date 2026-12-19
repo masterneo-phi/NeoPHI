@@ -59,11 +59,14 @@ const TRANSFER_TIMEOUT := 300.0
 var host := ""
 var port := 0
 var char_id := ""
-## ログイン時に送る地図の大きさ(40=5x5, 57=7x7)とスタイル。
+## 今この接続で要求している地図の大きさ
+## (57=7x7, 121=11x11, 315=新マップ21x15)。
 var map_size := 121
-## 接続先に最終的に頼みたい地図の大きさ。map_size は今この
-## 接続で要求している大きさで、11x11 希望でも接続時は 57 から
-## 始めて後で 121 へ昇格を試す (第68段改)。
+## 接続先に最終的に頼みたい地図の大きさ (希望)。接続・登録後・
+## 世界移動ではまず 57 (7x7) で入り、落ち着いてから希望
+## (121 か 315) へ昇格を試す (第68段改・第164段)。未対応の
+## 世界でこの接続だけ 121 / 57 へ落としても希望は保持し、
+## 次の世界で再試行する。
 var desired_map_size := 0
 var map_style := "solid"
 ## ログイン時に送る `#ex-switch ex-disp-magic=` の値。
@@ -158,7 +161,8 @@ var _skipped_lines: Array[PackedByteArray] = []
 static func login_lines(p_char_id: Variant, p_map_size: int = 121, p_map_style: String = "solid", p_disp_magic: bool = true) -> Array[String]:
 	## Philly のログイン時の送信。値は Philly の既定値。
 	## 世界移動の後は `#open` を送らないので、その時は p_char_id=null で呼ぶ。
-	## 地図の大きさ(40=5x5, 57=7x7)とスタイルは設定から渡す。
+	## 地図の大きさとスタイルは設定から渡す。接続時はまず
+	## 7x7 (57) で入り、希望の大きさは後から要求する。
 	## `#ex-disp-magic` は Philly.ini の DispMagicClientSide 既定(on)に従う。
 	var lines: Array[String] = []
 	if p_char_id != null:
@@ -191,7 +195,7 @@ static func post_register_lines(p_map_size: int = 121, p_map_style: String = "so
 	## 新規キャラクター作成の成功後に送る、通常セッション用の残りの
 	## 設定。`login_lines()` の後半(地図と ex-switch 群)と同じ並びで、
 	## `#open` や間隔指定は作成時のものを送り済みなので含まない。
-	return [
+	var lines: Array[String] = [
 		"#ex-map size=%d" % p_map_size,
 		"#ex-map style=%s" % p_map_style,
 		"#ex-switch ex-move-recv=true",
@@ -208,6 +212,7 @@ static func post_register_lines(p_map_size: int = 121, p_map_style: String = "so
 		"#ex-switch scene=1",
 		"#ex-switch tod=1",
 	]
+	return lines
 
 
 func is_transferring() -> bool:
@@ -224,8 +229,6 @@ func v6_probe_lines() -> Array[String]:
 	var view := Vector2i(25, 19)
 	if want >= 121:
 		view = Vector2i(33, 25)
-	elif want <= 40:
-		view = Vector2i(15, 11)
 	return [
 		"#ex-map mapsets=16 view=%d %d" % [view.x, view.y],
 		"#ex-switch move=diag",
@@ -997,6 +1000,10 @@ func _fail_trans() -> void:
 ## 移動の完了。接続を移動先へ差し替える。
 func _complete_transfer() -> void:
 	var lines: Array[String] = ["#ch-srv-ok"]
+	# 世界移動でもまず 7x7 で入り、希望 (desired_map_size) への
+	# 昇格は追随完了後に PhiCharacter が試す。未対応で落とした
+	# 接続の状態は持ち越さない。
+	map_size = 57
 	lines.append_array(login_lines(null, map_size, map_style, disp_magic))
 	# 転送先でも v6 を検出し直す (サーバは転送の受け付けで
 	# v6 の状態を作り直す)。

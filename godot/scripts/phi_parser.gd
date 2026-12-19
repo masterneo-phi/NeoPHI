@@ -294,6 +294,15 @@ var _eagle_pos := {"x": 0, "y": 0}
 var _mapset: Variant = null
 var _map_style: Variant = null
 var _abs_pos: Variant = null # {"x":..,"y":..} か null
+## 新マップ 21x15 (第164段)。#m315 C 行で届く
+## 自キャラ画面位置・カメラ移動量・snap。次の地図確定で付ける。
+## 盤面は 21x15 で、イベントには w/h と size=11 (11x11 系の
+## 北固定扱いを保つため) を付ける。
+var _dz_self: Variant = null
+var _dz_delta: Variant = null
+var _dz_snap := false
+var _map_w := 0
+var _map_h := 0
 
 # -- phidm-v6 拡張 (段階0+1) -------------------------------------------------
 ## `#ex-map view=` が受理されたか (サーバが v6 フレームを送る状態)。
@@ -365,20 +374,29 @@ func feed(raw: PackedByteArray) -> Array[Dictionary]:
 		if _starts_with_bytes(raw, "#m81 M"):
 			_parse_m81_m(raw)
 			return []
+		if _starts_with_bytes(raw, "#m315 M"):
+			_parse_m315_m(raw)
+			return []
 		if _starts_with_bytes(raw, "#m121 M"):
 			_parse_m121_m(raw)
 			return []
 		if _starts_with_bytes(raw, "#m57 H"):
-			_parse_mx_h(raw, 7, 7)
+			_parse_mx_h(raw, 7, 7, 7)
+			return []
+		if _starts_with_bytes(raw, "#m315 H"):
+			_parse_mx_h(raw, 21, 15, 8)
 			return []
 		if _starts_with_bytes(raw, "#m121 H"):
-			_parse_mx_h(raw, 11, 8)
+			_parse_mx_h(raw, 11, 11, 8)
 			return []
 		if _starts_with_bytes(raw, "#m57 E"):
-			_parse_mx_e(raw, 7, 7)
+			_parse_mx_e(raw, 7, 7, 7)
+			return []
+		if _starts_with_bytes(raw, "#m315 E"):
+			_parse_mx_e(raw, 21, 15, 8)
 			return []
 		if _starts_with_bytes(raw, "#m121 E"):
-			_parse_mx_e(raw, 11, 8)
+			_parse_mx_e(raw, 11, 11, 8)
 			return []
 		if _starts_with_bytes(raw, "#map M"):
 			_parse_map_m(raw)
@@ -495,6 +513,24 @@ func _dispatch_command(text: String, raw: PackedByteArray) -> Array[Dictionary]:
 	if text == "#m81 .":
 		_map_size = 9
 		return _finish_map()
+	if text.begins_with("#m315 C ") or text.begins_with("#m121 C "):
+		var parts := _split_ws(text)
+		if parts.size() >= 7:
+			var sx: Variant = _py_int(parts[2])
+			var sy: Variant = _py_int(parts[3])
+			var dx: Variant = _py_int(parts[4])
+			var dy: Variant = _py_int(parts[5])
+			var snap: Variant = _py_int(parts[6])
+			if sx != null and sy != null and dx != null and dy != null:
+				_dz_self = {"x": sx, "y": sy}
+				_dz_delta = {"x": dx, "y": dy}
+				_dz_snap = snap != null and int(snap) != 0
+		return []
+	if text == "#m315 .":
+		_map_size = 11
+		_map_w = 21
+		_map_h = 15
+		return _finish_map()
 	if text == "#m121 .":
 		_map_size = 11
 		return _finish_map()
@@ -512,6 +548,14 @@ func _dispatch_command(text: String, raw: PackedByteArray) -> Array[Dictionary]:
 	if text == "#ex-map style=turn" or text == "#ex-map style=solid":
 		_map_style = text.substr(14)
 		return []
+	if text.begins_with("#ex-map size="):
+		# サーバが実際に適用した地図の大きさの返事。新マップ
+		# (315) 要求に 121 が返ったら、その世界は新マップ
+		# 未対応で 11x11 に落ちた事を意味する (第164段)。
+		var sv: Variant = _py_int(text.substr(13).strip_edges())
+		if sv != null:
+			return [{"type": "mapSizeReply", "size": int(sv)}]
+		return []
 	if text.begins_with("#end-list"):
 		_in_list = false
 		var lines := _list_lines
@@ -524,7 +568,7 @@ func _dispatch_command(text: String, raw: PackedByteArray) -> Array[Dictionary]:
 		# O 行の欄の並びは #m57 と同じ (接頭辞だけが違う)。
 		_parse_m57_o(raw)
 		return []
-	if _starts_with_bytes(raw, "#m121 O "):
+	if _starts_with_bytes(raw, "#m315 O ") or _starts_with_bytes(raw, "#m121 O "):
 		_parse_m121_o(raw)
 		return []
 	if _starts_with_bytes(raw, "#m57 W "):
@@ -633,7 +677,7 @@ func _dispatch_command(text: String, raw: PackedByteArray) -> Array[Dictionary]:
 	# #bgm と #ex-bgm-speed は wphi のパーサと同じく無視する
 	# (golden の notice シナリオに `#bgm Seiju` → イベント無しがある)。
 	# BGM の解釈はセッションが bgm_event_for_line() で行う(第5段)。
-	# #ex-map size= などの既知の行も、未知の行も無視する
+	# その他の既知の行も、未知の行も無視する
 	return []
 
 
@@ -1016,18 +1060,26 @@ func _parse_ex_obj(text: String) -> void:
 
 func _parse_m57_m(raw: PackedByteArray) -> void:
 	## `#m57 M`。raw[18..116] に (chip, attr) が49組並ぶ。
-	_parse_mx_m(raw, 7, _MAP_CHIP_BYTES)
+	_parse_mx_m(raw, 7, 7, _MAP_CHIP_BYTES)
 
 
 func _parse_m81_m(raw: PackedByteArray) -> void:
 	## `#m81 M`。書式は #m57 M と同じで、(chip, attr) が81組並ぶ。
-	_parse_mx_m(raw, 9, 162)
+	_parse_mx_m(raw, 9, 9, 162)
 
 
 func _parse_m121_m(raw: PackedByteArray) -> void:
 	## `#m121 M`。書式は #m81 M と同じで、(chip, attr) が121組並ぶ。
 	## 接頭辞が 1 バイト長い分、方向は [8]、チップは [19] から。
-	_parse_mx_m(raw, 11, 242, 19, 8)
+	_parse_mx_m(raw, 11, 11, 242, 19, 8)
+
+
+func _parse_m315_m(raw: PackedByteArray) -> void:
+	## `#m315 M`。新マップ 21x15。(chip, attr) が315組。
+	## size は 11 のままにして北固定・11x11 系の扱いを保ち、
+	## 盤面寸法は w/h で伝える。
+	_parse_mx_m(raw, 21, 15, 630, 19, 8)
+	_map_size = 11
 
 
 func _note_frame_size(size: int) -> void:
@@ -1043,9 +1095,11 @@ func _note_frame_size(size: int) -> void:
 	_last_frame_size = size
 
 
-func _parse_mx_m(raw: PackedByteArray, size: int, chip_bytes: int, chip_offset: int = _M57_CHIP_OFFSET, dir_offset: int = _M57_DIRECTION_OFFSET) -> void:
-	_note_frame_size(size)
-	_map_size = size
+func _parse_mx_m(raw: PackedByteArray, w: int, h: int, chip_bytes: int, chip_offset: int = _M57_CHIP_OFFSET, dir_offset: int = _M57_DIRECTION_OFFSET) -> void:
+	_note_frame_size(w * 100 + h)
+	_map_size = w
+	_map_w = w
+	_map_h = h
 	if raw.size() > dir_offset:
 		_map_dir = _dir_to_num(raw[dir_offset])
 	var end := chip_offset + chip_bytes
@@ -1059,23 +1113,23 @@ func _parse_mx_m(raw: PackedByteArray, size: int, chip_bytes: int, chip_offset: 
 	_map_cells = cells
 
 
-func _parse_mx_h(raw: PackedByteArray, size: int, offset: int) -> void:
-	## `#m57 H` / `#m121 H` (高さ行)。ログイン時に
+func _parse_mx_h(raw: PackedByteArray, w: int, h: int, offset: int) -> void:
+	## `#m57 H` / `#m121 H` / `#m315 H` (高さ行)。ログイン時に
 	## `#ex-switch height=1` を申告したときだけ、M 行の直後に
 	## セル数ぶんの文字が届く ('0'=通常、'1'..'3'=丘、'9'=窪地、
 	## 見えないセルは '0')。並びは M 行と同一順で、保留中の
 	## セルへ段数を書き込む。M 行が無い・大きさが違う場合は捨てる。
-	if _map_cells == null or _map_size != size:
+	if _map_cells == null or _map_w != w or _map_h != h:
 		return
 	var cells: Array = _map_cells
-	var count := mini(size * size, cells.size())
+	var count := mini(w * h, cells.size())
 	count = mini(count, raw.size() - offset)
 	if count <= 0:
 		return
 	for i in range(count):
-		var h := height_for_marker(raw[offset + i])
-		if h != 0:
-			(cells[i] as Dictionary)["height"] = h
+		var hv := height_for_marker(raw[offset + i])
+		if hv != 0:
+			(cells[i] as Dictionary)["height"] = hv
 
 
 static func edge_code_for_marker(marker: int, axis: int) -> int:
@@ -1095,18 +1149,18 @@ static func edge_code_for_marker(marker: int, axis: int) -> int:
 	return 0
 
 
-func _parse_mx_e(raw: PackedByteArray, size: int, offset: int) -> void:
-	## `#m57 E` / `#m121 E` (境界行)。ログイン時に
+func _parse_mx_e(raw: PackedByteArray, w: int, h: int, offset: int) -> void:
+	## `#m57 E` / `#m121 E` / `#m315 E` (境界行)。ログイン時に
 	## `#ex-switch edge=1` を申告したときだけ、M 行の直後に
 	## セル数×2文字が届く (画面右境界、画面下境界の順)。
 	## 並びは M 行と同一順で、保留中のセルへ書き込む。
 	## 境界の無いセルにも 0 を入れる (オートマッピングが
 	## 「境界が消えた」事を記録へ反映できるように)。
 	## M 行が無い・大きさが違う場合は捨てる。
-	if _map_cells == null or _map_size != size:
+	if _map_cells == null or _map_w != w or _map_h != h:
 		return
 	var cells: Array = _map_cells
-	var count := mini(size * size, cells.size())
+	var count := mini(w * h, cells.size())
 	count = mini(count, (raw.size() - offset) / 2)
 	if count <= 0:
 		return
@@ -1118,8 +1172,10 @@ func _parse_mx_e(raw: PackedByteArray, size: int, offset: int) -> void:
 
 func _parse_map_m(raw: PackedByteArray) -> void:
 	## `#map M`(5x5)。本体が `-` なら前フレームのまま。
-	_note_frame_size(5)
+	_note_frame_size(505)
 	_map_size = 5
+	_map_w = 5
+	_map_h = 5
 	var body := raw.slice(7)
 	var body_end := 0
 	for i in body.size():
@@ -1254,7 +1310,7 @@ func _parse_m57_o(raw: PackedByteArray) -> void:
 
 
 func _parse_m121_o(raw: PackedByteArray) -> void:
-	## `#m121 O`。欄の並びは #m57 O と同じだが、接頭辞が 1 バイト
+	## `#m121 O` / `#m315 O`。欄の並びは #m57 O と同じだが、接頭辞が 1 バイト
 	## 長く、X/Y が 2 桁 (10) になることがある。X/Y は数字を読み
 	## 飛ばして位置を求め、以降の欄は名前の開始位置からの相対で読む。
 	## [8]層 [9..12]ID(16進) [13]':' [14..]X ' ' Y ' ' 向き ' ' 名前…
@@ -1345,6 +1401,16 @@ func _finish_map() -> Array[Dictionary]:
 	if _abs_pos != null:
 		event["pos"] = _abs_pos
 	_abs_pos = null
+	if _map_w == 21 and _map_h == 15:
+		event["w"] = 21
+		event["h"] = 15
+	if _dz_self != null and _map_size == 11:
+		event["selfCell"] = _dz_self
+		event["camDelta"] = _dz_delta
+		event["camSnap"] = _dz_snap
+	_dz_self = null
+	_dz_delta = null
+	_dz_snap = false
 	# chars は次フレームの最初の O 行が来るまで残す
 	_chara_clear_pending = true
 	return [event]

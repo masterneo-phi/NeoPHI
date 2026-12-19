@@ -171,13 +171,13 @@ func _test_main_windows() -> void:
 	var popup: PopupMenu = _main._map_mode_popup
 	_check(popup != null, "map mode popup found")
 	if popup != null:
-		_check(popup.is_item_radio_checkable(_main._m5_item), "M5x5 is radio checkable")
+		_check(popup.is_item_radio_checkable(_main._m21_item), "M21x15 is radio checkable")
 		_check(popup.is_item_radio_checkable(_main._msolid_item), "MSolid is radio checkable")
-		_main._config.map_size = 40
+		_main._config.map_size = 315
 		_main._config.map_style = "turn"
 		_main._update_action_states()
-		_check(popup.is_item_checked(_main._m5_item), "M5x5 checked when size 40")
-		_check(not popup.is_item_checked(_main._m7_item), "M7x7 unchecked when size 40")
+		_check(popup.is_item_checked(_main._m21_item), "M21x15 checked when size 315")
+		_check(not popup.is_item_checked(_main._m7_item), "M7x7 unchecked when size 315")
 		_check(popup.is_item_checked(_main._mturn_item), "MTurn checked when turn")
 		_check(not popup.is_item_checked(_main._msolid_item), "MSolid unchecked when turn")
 		_main._config.map_size = 57

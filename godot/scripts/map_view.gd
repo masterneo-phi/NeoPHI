@@ -593,6 +593,16 @@ var _pending_move := Vector2i(999, 999)
 var _pending_move_at := -100000
 var _scroll_from := Vector2.ZERO  # ずれ (セル単位 = プレイヤーの移動方向)
 var _scroll_t := 1.0  # 0→1 で進む。1 で完了。
+## デッドゾーンカメラ (第164段、21x15・自由範囲7x7)。
+## カメラが追うスライド中は、自キャラが前の画面位置から
+## 新しい画面位置へ自然に移るよう逆ずらし量を持つ
+## (端追従では画面位置が変わらないのでその場に留まる)。
+## デッドゾーン内では地図固定のまま自キャラだけ1マス滑らせる。
+var _deadzone_scroll := false
+var _dz_self_counter := Vector2.ZERO
+var _self_sliding := false
+var _self_slide_from := Vector2.ZERO
+var _prev_self_cell_for_pet := Vector2i(-1, -1)
 ## スクロール前後の中心セルの段数。自キャラの高さずれを
 ## スクロールの進みに合わせて補間するために覚える。
 var _scroll_from_h := 0
@@ -646,6 +656,10 @@ func _detect_scroll(new_event: Dictionary) -> void:
 	## 2 マス分食い違ってもよい (同時に起きた小さな変化)。
 	_scroll_t = 1.0
 	_prev_cells = []
+	_deadzone_scroll = false
+	_dz_self_counter = Vector2.ZERO
+	_self_sliding = false
+	_self_slide_from = Vector2.ZERO
 	if not smooth_scroll or map_style != "solid" or _event.is_empty():
 		return
 	var dims := grid_dims(_event)
@@ -654,6 +668,49 @@ func _detect_scroll(new_event: Dictionary) -> void:
 	var old_cells: Array = _event.get("cells", [])
 	var new_cells: Array = new_event.get("cells", [])
 	if old_cells.size() != dims.x * dims.y or new_cells.size() != dims.x * dims.y:
+		return
+	# デッドゾーンカメラ (第164段): サーバがカメラ移動量を明示する。
+	# 移動量0なら地図は固定で、自キャラだけ前マスから滑らせる。
+	# 範囲外でカメラが追った時はカメラ移動量ぶん地図を滑らせる。
+	if new_event.has("camDelta"):
+		_pending_move = Vector2i(999, 999)
+		if bool(new_event.get("camSnap", false)):
+			return
+		var cd: Dictionary = new_event["camDelta"]
+		var delta := Vector2i(int(cd.get("x", 0)), int(cd.get("y", 0)))
+		if delta == Vector2i.ZERO:
+			if _event.has("selfCell") and new_event.has("selfCell"):
+				var diff := self_cell_of(new_event) - self_cell_of(_event)
+				if absi(diff.x) + absi(diff.y) == 1:
+					_self_slide_from = Vector2(-diff)
+					_self_sliding = true
+					_scroll_t = 0.0
+					_note_scroll_start()
+					_scroll_duration = SCROLL_DURATION
+			return
+		var bad := 0
+		var overlap := 0
+		for y in range(dims.y):
+			for x in range(dims.x):
+				var ox := x + delta.x
+				var oy := y + delta.y
+				if ox < 0 or oy < 0 or ox >= dims.x or oy >= dims.y:
+					continue
+				overlap += 1
+				if int(new_cells[y * dims.x + x].get("chip", 0)) != int(old_cells[oy * dims.x + ox].get("chip", 0)):
+					bad += 1
+		if overlap > 0 and bad <= maxi(4, overlap / 10):
+			_prev_cells = old_cells
+			_scroll_from = Vector2(delta)
+			_scroll_t = 0.0
+			_deadzone_scroll = true
+			if _event.has("selfCell") and new_event.has("selfCell"):
+				_dz_self_counter = Vector2(
+					self_cell_of(_event) - self_cell_of(new_event) - delta)
+			else:
+				_dz_self_counter = Vector2(-delta)
+			_note_scroll_start()
+			_scroll_duration = SCROLL_DURATION
 		return
 	# サーバが絶対座標を付けている時は、ずれはプレイヤーの
 	# 実移動で決まる。一面同じ地形だとチップ比較だけでは
@@ -1144,6 +1201,7 @@ func set_map(event: Dictionary, p_assets: GameAssets, p_mapset: String, defines:
 	var scrolled := _scroll_t == 0.0 and not _prev_cells.is_empty()
 	var dims := grid_dims(event)
 	var center := self_cell_of(event)
+	_prev_self_cell_for_pet = self_cell_of(_event) if not _event.is_empty() else Vector2i(-1, -1)
 	_mark_self(event, dims.x)
 	# 中心セルの段数の遷移を覚える (自キャラの高さ補間用)。
 	_scroll_from_h = _scroll_to_h
@@ -1391,7 +1449,11 @@ func _update_pet_trails(event: Dictionary, dims: Vector2i, scrolled: bool) -> vo
 		_pet_prev_self_ok = true
 		_pet_last_cells = []
 	else:
-		if scrolled:
+		if event.has("camDelta"):
+			var cd2: Dictionary = event["camDelta"]
+			shift = Vector2i(int(cd2.get("x", 0)), int(cd2.get("y", 0)))
+			have_shift = shift != Vector2i.ZERO
+		elif scrolled:
 			shift = Vector2i(int(_scroll_from.x), int(_scroll_from.y))
 			have_shift = true
 		else:
@@ -1425,6 +1487,15 @@ func _update_pet_trails(event: Dictionary, dims: Vector2i, scrolled: bool) -> vo
 		if pets.has(self_name):
 			_pet_self_cell = center - shift
 			_pet_self_dir = dir_between(Vector2i.ZERO, shift)
+	# デッドゾーン: 自ペットは主人の直前マス (盤面座標) に置く。
+	if event.has("camDelta") and pets.has(self_name) and _prev_self_cell_for_pet.x >= 0:
+		var cd3: Dictionary = event["camDelta"]
+		var delta3 := Vector2i(int(cd3.get("x", 0)), int(cd3.get("y", 0)))
+		if delta3 != Vector2i.ZERO:
+			_pet_self_cell = _prev_self_cell_for_pet - delta3
+		elif _prev_self_cell_for_pet != center:
+			_pet_self_cell = _prev_self_cell_for_pet
+			_pet_self_dir = dir_between(Vector2i.ZERO, center - _prev_self_cell_for_pet)
 	if _pet_self_cell.x >= 0 and (_pet_self_cell.x >= dims.x or _pet_self_cell.y >= dims.y):
 		_pet_self_cell = Vector2i(-1, -1)
 	var seen := {}
@@ -2692,7 +2763,12 @@ func _draw() -> void:
 			var ch: Dictionary = pair[0]
 			var po := Vector2(0.0, _chara_dy(ch, cells, dims, scrolling) * z)
 			if scrolling and bool(ch.get("__self", false)):
-				po += -so  # 自キャラは中央に留める
+				if _deadzone_scroll:
+					po += _dz_self_counter * float(CHIP_SIZE) * z * pow(1.0 - _scroll_t, 3.0)
+				else:
+					po += -so  # 自キャラは中央に留める
+			if _self_sliding and _scroll_t < 1.0 and bool(ch.get("__self", false)):
+				po += _self_slide_from * float(CHIP_SIZE) * z * pow(1.0 - _scroll_t, 3.0)
 			_draw_state_icon(ch, pair[1], z, true, po)
 			_draw_fx_aura(ch, pair[1], z, po)
 			_draw_chara(ch, pair[1], z, null, Color.WHITE, po)
