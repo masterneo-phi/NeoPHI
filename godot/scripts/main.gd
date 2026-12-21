@@ -3869,7 +3869,7 @@ func _show_display_size_dialog() -> void:
 		_display_repeat_spin.step = 1
 		box.add_child(_display_repeat_spin)
 		var repeat_start_label := Label.new()
-		repeat_start_label.text = "長押しリピート開始までの待ち (%d〜%dms、0 は待ちなし)" % [PhiConfig.MIN_MOVE_REPEAT_START_MS, PhiConfig.MAX_MOVE_REPEAT_START_MS]
+		repeat_start_label.text = "長押しリピート開始までの待ち (%d〜%dms、0 は待ちなし、キーは実効+約100ms)" % [PhiConfig.MIN_MOVE_REPEAT_START_MS, PhiConfig.MAX_MOVE_REPEAT_START_MS]
 		box.add_child(repeat_start_label)
 		_display_repeat_start_spin = SpinBox.new()
 		_display_repeat_start_spin.min_value = PhiConfig.MIN_MOVE_REPEAT_START_MS
@@ -4394,6 +4394,22 @@ func _decode_image(data: PackedByteArray) -> Image:
 
 # -- 入力 ----------------------------------------------------------------------
 
+func _trace_key_event(tab: Variant, key_event: InputEventKey, kind: String) -> void:
+	## 第168段: キー離し (KEYREL) と OS リピート (KEYECHO) の
+	## 診断記録。WireTrace 有効時だけ残し、挙動は変えない。
+	if tab == null or tab.session == null:
+		return
+	if not tab.session.wire_trace and (_config == null or not _config.wire_trace):
+		return
+	tab.session.wire_trace = true
+	var code := PhiKeys.code_name_for(key_event.keycode,
+		key_event.physical_keycode, key_event.unicode)
+	tab.session.trace_text("%s kc=%d phys=%d uni=%d code=%s shift=%s ctrl=%s alt=%s" % [
+		kind, key_event.keycode, key_event.physical_keycode,
+		key_event.unicode, code, str(key_event.shift_pressed),
+		str(key_event.ctrl_pressed), str(key_event.alt_pressed)])
+
+
 func _input(event: InputEvent) -> void:
 	## キー処理は _input で先に受ける。_unhandled_key_input だと、矢印キーや
 	## Tab が GUI のフォーカス移動に奪われて届かないことがある。
@@ -4428,12 +4444,17 @@ func _input(event: InputEvent) -> void:
 	# (1)離したキーは、押し続けの移動キーから外す。
 	# 第158段: アクティブタブだけでなく全タブから外す。
 	# タブ切替を挟むと元のタブに記録が残り、裏で歩き続ける。
+	# 第168段: WireTrace 有効時だけ、離しと OS リピートも
+	# 記録する (従来は記録前に return していたため、タップ
+	# 時間と二重押下の切り分けができなかった)。
 	if not key_event.pressed:
+		_trace_key_event(tab, key_event, "KEYREL")
 		for t in _tabs:
 			t.release_held_move(key_event)
 		return
 	# (2)OS のキー繰り返しは無視する。繰り返しは地図の到着で刻む。
 	if key_event.echo:
+		_trace_key_event(tab, key_event, "KEYECHO")
 		return
 	var code := PhiKeys.code_name_for(key_event.keycode, key_event.physical_keycode, key_event.unicode)
 	# 送受信トレースが有効なら、届いたキーも記録する (第85段、

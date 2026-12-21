@@ -196,6 +196,58 @@ static func _code_name_for_char(unicode: int) -> String:
 	return ""
 
 
+static func key_code_for_name(code: String) -> Key:
+	## コード名から代表のキーコードへ戻す (第169段)。
+	## Windows IME 経由では、押下が unicode だけで届いて
+	## keycode / physical_keycode が 0 だったり、離しと
+	## 物理コードが食い違ったりし得る。保持記録の同一判定を
+	## コード名由来の安定したコードへ寄せるために使う。
+	match code:
+		"ArrowUp": return KEY_UP
+		"ArrowDown": return KEY_DOWN
+		"ArrowLeft": return KEY_LEFT
+		"ArrowRight": return KEY_RIGHT
+		"Numpad0": return KEY_KP_0
+		"Numpad1": return KEY_KP_1
+		"Numpad2": return KEY_KP_2
+		"Numpad3": return KEY_KP_3
+		"Numpad4": return KEY_KP_4
+		"Numpad5": return KEY_KP_5
+		"Numpad6": return KEY_KP_6
+		"Numpad7": return KEY_KP_7
+		"Numpad8": return KEY_KP_8
+		"Numpad9": return KEY_KP_9
+		"NumpadAdd": return KEY_KP_ADD
+		"NumpadSubtract": return KEY_KP_SUBTRACT
+		"NumpadMultiply": return KEY_KP_MULTIPLY
+		"NumpadDivide": return KEY_KP_DIVIDE
+		"NumpadEnter": return KEY_KP_ENTER
+		"NumpadDecimal": return KEY_KP_PERIOD
+		"Space": return KEY_SPACE
+		"Tab": return KEY_TAB
+		"Home": return KEY_HOME
+		"End": return KEY_END
+		"Pause": return KEY_PAUSE
+		"Minus": return KEY_MINUS
+		"Semicolon": return KEY_SEMICOLON
+		"Slash": return KEY_SLASH
+		"Quote": return KEY_APOSTROPHE
+		"Period": return KEY_PERIOD
+	if code.begins_with("Key") and code.length() == 4:
+		var c := code.unicode_at(3)
+		if c >= 0x41 and c <= 0x5A:
+			return (KEY_A + (c - 0x41)) as Key
+	if code.begins_with("Digit") and code.length() == 6:
+		var d := code.unicode_at(5)
+		if d >= 0x30 and d <= 0x39:
+			return (KEY_0 + (d - 0x30)) as Key
+	if code.begins_with("F") and code.length() <= 3 and code.substr(1).is_valid_int():
+		var fno := int(code.substr(1))
+		if fno >= 1 and fno <= 12:
+			return (KEY_F1 + fno - 1) as Key
+	return KEY_NONE
+
+
 static func code_name(keycode: Key) -> String:
 	match keycode:
 		KEY_UP:

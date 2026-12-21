@@ -28,7 +28,9 @@ extends RefCounted
 ## [Disp] MoveRepeatMs … 移動キー (とマウス長押し) の押し続け
 ##   リピートの最小間隔 (ms)。小さいほど速く歩ける (第128段)。
 ## [Disp] MoveRepeatStartMs … 長押しリピートが始まるまでの
-##   待ち (ms、第161段)。0 で従来どおり待ちなし。
+##   待ち (ms、第161段)。キーボードは Philly 方式の実効
+##   タイミングで、名目値より最大で約100ms長くかかる
+##   (既定200msなら実効300ms、第169段)。0 で待ちなし。
 ## [Disp] InputHeight … 入力欄の高さ(ピクセル)。負なら未設定で、
 ##   既定の3行ぶんにする。ログとの境目のドラッグで変わる。
 ## [Log] ScrollStop … ログの自動スクロールを止めるか。
@@ -83,12 +85,15 @@ const MIN_LOG_WIDTH := 280
 const DEFAULT_MOVE_REPEAT_MS := 60
 const MIN_MOVE_REPEAT_MS := 0
 const MAX_MOVE_REPEAT_MS := 500
-## 長押しリピート開始待ち (第161・163段)。1歩のつもりの
-## タップ (100〜200ms) でリピートの2歩目が出ないよう、既定
+## 長押しリピート開始待ち (第161・163・169段)。1歩の
+## つもりのタップでリピートの2歩目が出ないよう、既定
 ## 200ms。キーは保持キーの組み合わせが最後に変わった時点
-## から数え、一度始まったら MoveRepeatMs の間隔だけが効く。
-## マウスは2歩目だけに掛ける。0 は待ちなし。上限は保険
-## タイマー (500ms) の2倍。
+## から数え、開始判定は100ms刻みに量子化されるため実効は
+## 名目値より最大で約100ms長い (200ms→300ms、1000ms→
+## 1100ms。Philly の実効タイミング相当)。一度始まったら
+## MoveRepeatMs の間隔だけが効く。マウスは2歩目だけに
+## 名目値どおり掛ける。0 は待ちなし。上限は保険タイマー
+## (500ms) の2倍。
 const DEFAULT_MOVE_REPEAT_START_MS := 200
 const MIN_MOVE_REPEAT_START_MS := 0
 const MAX_MOVE_REPEAT_START_MS := 1000

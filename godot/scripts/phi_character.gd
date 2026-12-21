@@ -59,11 +59,20 @@ signal auto_register_ready
 ## 時点から設定待ち (MoveRepeatStartMs、既定200ms、第161段)
 ## が経つまで出さない (1歩のつもりのタップでリピートの
 ## 2歩目が出るのを防ぐ。Philly もキー組み合わせが変わる
-## たびにリピート開始時刻を置き直す)。一度リピートが
-## 始まったら、保持が続く間は設定間隔だけが効く。
+## たびにリピート開始時刻を置き直す)。第169段で開始判定
+## だけ Philly の実効タイミングへ寄せた: 判定は100ms刻みに
+## 量子化し (名目200msなら実効300ms、1000msなら1100ms)、
+## 押下直後の最初の地図応答はリピート開始に使わず消費する。
+## 設定0だけは明示的な待ちなしとして従来どおり即リピート
+## 可能。一度リピートが始まったら、保持が続く間は設定間隔
+## だけが効くので、定常の高速移動は落とさない。
 ## 設定間隔 0 のときは間隔ゲートなしで、地図フレームの到着
 ## ペースで送る。保険タイマー側はこの間隔が上限。
 const REPEAT_FALLBACK_MS := 500
+## 第169段: キーボードのリピート開始判定の刻み (Philly の
+## 100ms 受信待ちループ相当)。開始待ちの実効値は設定値を
+## この刻みで切り上げた次の判定時点になる。
+const REPEAT_START_CHECK_MS := 100
 ## リピートの最小間隔は第128段で設定値化した
 ## (PhiConfig.move_repeat_ms、[Disp] MoveRepeatMs、既定 60ms。
 ## かつてはここで 120ms 固定だった)。
@@ -368,6 +377,12 @@ var _held_repeat_base_msec := 0
 var _held_steps_sent := 0
 var _held_repeat_started := false
 var _held_last_direction := ""
+## 第169段: 押下直後の最初の地図応答をリピート開始に
+## 使わないためのゲート (Philly CommandSendMapDispCount
+## 相当)。リピート未開始の間だけ効き、最初の地図到着か、
+## 地図が来ないまま開始判定時点へ達した tick で消費される。
+## リピート開始後は常に false で、定常速度には掛からない。
+var _held_repeat_response_gate := false
 ## 第158段: 離しイベントの取りこぼし対策。リピート送信の前に
 ## 実際の押下状態と照合し、押されていない記録は捨てる。
 ## テスト用に実状態を固定する (-1/null=実状態)。
@@ -1030,6 +1045,7 @@ func clear_held_moves() -> void:
 	_held_steps_sent = 0
 	_held_repeat_started = false
 	_held_last_direction = ""
+	_held_repeat_response_gate = false
 	_mouse_held = false
 	_mouse_press_start_msec = 0
 	_mouse_steps_sent = 0
@@ -6112,30 +6128,122 @@ func north_fix_now() -> bool:
 	return (dim == 7 or dim == 11) and style != "turn"
 
 
+static func _held_identity_code(key_event: InputEventKey) -> int:
+	## 第169段: 保持記録の同一判定に使う安定したコード。
+	## Windows フルキー/IME では押下と離しで keycode /
+	## physical_keycode / unicode の組み合わせが食い違う事が
+	## あり、物理コードだけで照合すると離しを取りこぼして
+	## 短タップでもリピートの2歩目が出る。移動判定に使った
+	## コード名 (unicode 優先、PhiKeys.code_name_for) から
+	## 代表コードへ戻して同一判定する。
+	var code := PhiKeys.code_name_for(key_event.keycode,
+		key_event.physical_keycode, key_event.unicode)
+	var derived := int(PhiKeys.key_code_for_name(code))
+	if derived != 0:
+		return derived
+	if int(key_event.physical_keycode) != 0:
+		return int(key_event.physical_keycode)
+	return int(key_event.keycode)
+
+
+static func _held_candidate_codes(key_event: InputEventKey) -> Array[int]:
+	## 押下/離しイベントが指し得るコード全部。同一判定は
+	## 代表コード一致か、候補同士の交わりで見る。
+	var codes: Array[int] = []
+	for c in [int(key_event.physical_keycode),
+			int(key_event.keycode), _held_identity_code(key_event)]:
+		if c != 0 and c not in codes:
+			codes.append(c)
+	return codes
+
+
+static func _held_record_matches(record: Dictionary,
+		identity: int, candidates: Array[int]) -> bool:
+	if identity != 0 and int(record.get("code", 0)) == identity:
+		return true
+	for c in candidates:
+		if c in (record.get("codes", []) as Array):
+			return true
+	return false
+
+
+static func _move_collapse_key(key: String) -> String:
+	## 同方向判定用のキー。フルキー/テンキー系 ("8") と
+	## 矢印系 ("up") は移動キー文字列が違うが同じ方向なので、
+	## 方位で潰す。回転系 (7/9/5) はそのまま。
+	var dir := PhiKeys.direction_of(key)
+	return dir if not dir.is_empty() else key
+
+
+func _trace_press_suppressed(key: String, identity: int,
+		reason: String) -> void:
+	## 第169段: 二重押下イベントを潰した記録。WireTrace
+	## 有効時だけ。KEY 行が2回・MOVE reason=press が1回・
+	## この行が出れば、二重イベントを潰せた証拠になる。
+	if not _ime_trace_enabled():
+		return
+	_move_trace("reason=press-suppressed key=%s identity=%d why=%s held=%d" % [
+		key, identity, reason, _held_moves.size()])
+
+
 func press_held_move(key_event: InputEventKey, key: String, mods: String) -> bool:
-	## 移動キーの保持記録へ入れる。新規の物理キーなら true。
-	## 既に保持中の同じ物理キーは、修飾や順序だけ更新して
-	## false (OS リピートは呼び出し側で捨てるが、ここでも
-	## 二重送信しない)。保持キーの組み合わせが変わったら、
-	## リピート未開始の間は開始待ちの起点を置き直す
-	## (Philly がキー組み合わせの変化で置き直すのと同じ)。
-	var physical := int(key_event.physical_keycode)
-	if physical == 0:
-		physical = int(key_event.keycode)
+	## 移動キーの保持記録へ入れる。押下の1歩を送るべき
+	## 新規の移動キーなら true。既に保持中の同じ物理キー、
+	## および同じ移動キーへ解決される別物理キー (例: U と
+	## ArrowLeft、8 と ArrowUp) は false で二重送信しない
+	## (第169段。Philly は GetMoveKey のビットマスクで
+	## 同方向を1つに潰す。Windows IME の物理+unicode
+	## 二重イベントもここで潰れる)。同方向の別物理キーは
+	## 離し照合のために記録だけ足し、組み合わせは変わら
+	## ないものとして開始待ちの起点も置き直さない。
+	## 保持キーの組み合わせが変わったら、リピート未開始の
+	## 間は開始待ちの起点を置き直す (Philly がキー組み
+	## 合わせの変化で置き直すのと同じ)。
+	## 第168段: 新規押下の前に、離し取りこぼしで残った記録を
+	## 捨てる。リピート開始済みの残留記録があると、別キーの
+	## 短いタップでも開始待ちなしで2歩目が出てしまうため。
+	## 本当に押し続けているキーは残るので、斜め保持中の
+	## 追加キーでは開始済みリピートがそのまま続く。
+	_prune_stale_held_moves()
+	var physical := _held_identity_code(key_event)
+	var candidates := _held_candidate_codes(key_event)
 	if _held_moves.is_empty():
 		# 新しい保持の始まり。まだこの保持では送っていない。
 		_held_seq_sent = false
 		_held_steps_sent = 0
 		_held_repeat_started = false
 		_held_last_direction = ""
+		_held_repeat_response_gate = false
 	for i in range(_held_moves.size()):
-		if int(_held_moves[i]["code"]) == physical:
+		if _held_record_matches(_held_moves[i], physical, candidates):
+			var record: Dictionary = _held_moves[i]
 			_held_moves.remove_at(i)
-			_held_moves.append({"code": physical, "key": key, "mods": mods})
+			record["code"] = physical
+			record["codes"] = candidates
+			record["key"] = key
+			record["mods"] = mods
+			_held_moves.append(record)
+			_trace_press_suppressed(key, physical, "same-key")
 			return false
-	_held_moves.append({"code": physical, "key": key, "mods": mods})
+	var same_move_held := false
+	for held in _held_moves:
+		if _move_collapse_key(str(held["key"])) == _move_collapse_key(key):
+			same_move_held = true
+			break
+	_held_moves.append({"code": physical, "codes": candidates,
+		"key": key, "mods": mods})
+	if same_move_held:
+		# 同方向の重複。記録だけ足して送信も起点置き直しも
+		# しない (Philly のビットマスクでは組み合わせ不変)。
+		_trace_press_suppressed(key, physical, "same-direction")
+		return false
 	if not _held_repeat_started:
 		_held_repeat_base_msec = Time.get_ticks_msec()
+		# 第169段: 組み合わせが変わるたび、押下直後の最初の
+		# 地図応答はリピート開始に使わない。待ち0は対象外。
+		_held_repeat_response_gate = _repeat_start_ms() > 0
+	else:
+		_held_repeat_response_gate = false
 	return true
 
 
@@ -6144,25 +6252,38 @@ func release_held_move(key_event: InputEventKey) -> void:
 	## 離した時点では何も送らない (第163段)。キーが残り、
 	## リピート未開始なら開始待ちの起点を置き直す。全部
 	## 離したら保持は終わり。
-	var physical := int(key_event.physical_keycode)
-	if physical == 0:
-		physical = int(key_event.keycode)
+	var physical := _held_identity_code(key_event)
+	var candidates := _held_candidate_codes(key_event)
+	var keys_before: Array[String] = []
+	for held in _held_moves:
+		var ck := _move_collapse_key(str(held["key"]))
+		if ck not in keys_before:
+			keys_before.append(ck)
 	var removed := false
 	for i in range(_held_moves.size()):
-		if int(_held_moves[i]["code"]) == physical:
+		if _held_record_matches(_held_moves[i], physical, candidates):
 			_held_moves.remove_at(i)
 			removed = true
 			break
 	if not removed:
 		return
+	var keys_after: Array[String] = []
+	for held in _held_moves:
+		var ck2 := _move_collapse_key(str(held["key"]))
+		if ck2 not in keys_after:
+			keys_after.append(ck2)
 	if _held_moves.is_empty():
 		_held_seq_sent = false
 		_held_repeat_base_msec = 0
 		_held_steps_sent = 0
 		_held_repeat_started = false
 		_held_last_direction = ""
-	elif not _held_repeat_started:
+		_held_repeat_response_gate = false
+	elif not _held_repeat_started and keys_after != keys_before:
+		# 移動キーの組み合わせが実際に変わった時だけ起点を
+		# 置き直す。同方向の重複キーを離しただけでは不変。
 		_held_repeat_base_msec = Time.get_ticks_msec()
+		_held_repeat_response_gate = _repeat_start_ms() > 0
 
 
 func _on_move_key_pressed(key: String, mods: String, is_new: bool) -> void:
@@ -6170,12 +6291,22 @@ func _on_move_key_pressed(key: String, mods: String, is_new: bool) -> void:
 	## 即送る (Philly の KeyDown)。斜め狙いの2キー目は
 	## 追加分の1歩だけを送るので、成分が二重にならない。
 	if is_new:
-		_send_move_step(key, mods)
+		_send_move_step(key, mods, "press")
+
 
 func _repeat_on_map() -> void:
 	## 地図が届いたら、押し続けている移動キーの次の一歩を送る
 	## (Philly の MapRecv)。マウスの長押しも同じ。
-	_repeat_send_if_ready()
+	## 第169段: リピート未開始で応答ゲートが立っている間は、
+	## 押下直後の最初の地図応答をここで消費し、この地図では
+	## キーボードのリピートを開始しない (Philly の
+	## CommandSendMapDispCount 相当)。開始後の地図は従来どおり
+	## 間隔だけで次の一歩を送る。
+	if _held_repeat_response_gate and not _held_repeat_started \
+			and _repeat_start_ms() > 0:
+		_held_repeat_response_gate = false
+	else:
+		_repeat_send_if_ready()
 	_mouse_repeat_send_if_ready()
 
 
@@ -6193,7 +6324,18 @@ func _repeat_fallback_tick() -> void:
 	_repeat_send_if_ready()
 
 
-func _send_move_step(key: String, mods: String) -> void:
+func _move_trace(line: String) -> void:
+	## 第168段: 移動送信の診断記録。WireTrace 有効時だけ、
+	## 送信理由 (押下/リピート/マウス) と実効設定値を残す。
+	## 「長めに設定しても2歩進む」報告で、設定が効いているか、
+	## 2歩目が押下由来かリピート由来かを切り分けるため。
+	if not _ime_trace_enabled():
+		return
+	session.wire_trace = true
+	session.trace_text("MOVE " + line)
+
+
+func _send_move_step(key: String, mods: String, reason: String = "press") -> void:
 	## 移動キー1つ分の1歩を送る (キー押下・リピート共通)。
 	var command := PhiKeys.move_command(key, mods, north_fix_now())
 	# 自前の send_text を通して _note_sent に移動の印を残す
@@ -6207,6 +6349,20 @@ func _send_move_step(key: String, mods: String) -> void:
 	# 送った時刻がリピートのペーシング起点になる (キー押下も
 	# リピート送信も、ここを通る歩はすべて同じ扱い)。
 	_last_repeat_send = Time.get_ticks_msec()
+	if _ime_trace_enabled():
+		var held_codes: Array[String] = []
+		for held in _held_moves:
+			held_codes.append(str(int(held["code"])))
+		var base_age := -1
+		if _held_repeat_base_msec > 0:
+			base_age = _last_repeat_send - _held_repeat_base_msec
+		_move_trace("reason=%s cmd=\"%s\" start_ms=%d effective_start_ms=%d interval_ms=%d held=%s repeat_started=%s start_gate=%s base_age_ms=%d steps=%d" % [
+			reason, command, _repeat_start_ms(),
+			repeat_start_effective_ms(_repeat_start_ms()),
+			_repeat_min_interval_ms(), ",".join(held_codes),
+			str(_held_repeat_started or reason == "repeat"),
+			str(_held_repeat_response_gate),
+			base_age, _held_steps_sent])
 
 
 func _send_held_step() -> void:
@@ -6215,8 +6371,9 @@ func _send_held_step() -> void:
 	var step := PhiKeys.repeat_held(_held_moves, _held_last_direction)
 	if step.is_empty():
 		return
-	_send_move_step(str(step[0]), str(step[1]))
+	_send_move_step(str(step[0]), str(step[1]), "repeat")
 	_held_repeat_started = true
+	_held_repeat_response_gate = false
 
 static func repeat_due(now: int, last_send: int, interval_ms: int) -> bool:
 	## 押し続けリピートで次の一歩を送ってよいか (間隔判定)。
@@ -6246,15 +6403,29 @@ static func repeat_start_ready(now: int, press_start: int,
 	return now - press_start >= start_ms
 
 
+static func repeat_start_effective_ms(start_ms: int) -> int:
+	## 第169段: キーボードのリピート開始待ちの実効値。
+	## Philly は100msの受信待ちループで判定し、開始時刻も
+	## 判定時点で設定するため、名目200msでも2歩目は実効
+	## 200〜300ms前後になる。NeoPHI では判定時点を保持開始
+	## から100ms刻みに量子化し、名目値を過ぎた最初の判定
+	## 時点を実効値とする (200→300、1000→1100)。待ち0は
+	## 明示的な待ちなしとして0のまま。
+	if start_ms <= 0:
+		return 0
+	return (start_ms / REPEAT_START_CHECK_MS + 1) * REPEAT_START_CHECK_MS
+
+
 static func repeat_start_due(now: int, base_msec: int,
 		repeat_started: bool, start_ms: int) -> bool:
-	## 第163段: キー長押しリピートの開始待ち。リピート開始
-	## 前だけ、保持キーの組み合わせが最後に変わった時点
-	## (base_msec) から start_ms 経過を要求する。開始後は
-	## 間隔だけが効く。待ち 0・起点不明 (0) は常時可。
+	## 第163・169段: キー長押しリピートの開始待ち。リピート
+	## 開始前だけ、保持キーの組み合わせが最後に変わった時点
+	## (base_msec) から実効待ち (100ms量子化) の経過を要求
+	## する。開始後は間隔だけが効く。待ち 0・起点不明 (0)
+	## は常時可。
 	if repeat_started or start_ms <= 0 or base_msec <= 0:
 		return true
-	return now - base_msec >= start_ms
+	return now - base_msec >= repeat_start_effective_ms(start_ms)
 
 
 func _repeat_start_ms() -> int:
@@ -6302,6 +6473,7 @@ func _prune_stale_held_moves() -> void:
 		_held_steps_sent = 0
 		_held_repeat_started = false
 		_held_last_direction = ""
+		_held_repeat_response_gate = false
 
 
 func _mouse_physically_pressed() -> bool:
@@ -6320,13 +6492,20 @@ func _prune_stale_mouse_hold() -> void:
 
 
 func _repeat_start_tick() -> void:
-	## 第161・163段: 地図到着がリピート開始待ちの最中に来て
-	## 止められた場合、待ち明けの時点で送る (次の地図や
-	## 500ms 保険まで待たせない)。リピート開始後は止まる。
+	## 第161・163・169段: 地図到着がリピート開始待ちの最中に
+	## 来て止められた場合、実効待ち明けの判定時点で送る
+	## (次の地図や500ms保険まで待たせない)。地図応答がまだ
+	## 消費されていない場合は、この判定で応答ゲートを消費
+	## して次フレームから送る (Philly の無受信チェックが
+	## CommandSendMapDispCount を減らす形)。リピート開始後は
+	## 止まる。
 	if _held_moves.is_empty() or not _held_seq_sent or _held_repeat_started:
 		return
 	if not repeat_start_due(Time.get_ticks_msec(),
 			_held_repeat_base_msec, _held_repeat_started, _repeat_start_ms()):
+		return
+	if _held_repeat_response_gate and _repeat_start_ms() > 0:
+		_held_repeat_response_gate = false
 		return
 	_repeat_send_if_ready()
 
@@ -6344,6 +6523,12 @@ func _repeat_send_if_ready() -> void:
 		return
 	if not repeat_start_due(now, _held_repeat_base_msec,
 			_held_repeat_started, _repeat_start_ms()):
+		return
+	# 第169段: 最初の地図応答が未消費の間はリピートを開始
+	# しない。消費は _repeat_on_map か開始判定 tick が行う。
+	# 開始後はゲートが立たないので定常速度には掛からない。
+	if _held_repeat_response_gate and not _held_repeat_started \
+			and _repeat_start_ms() > 0:
 		return
 	_send_held_step()
 
@@ -6948,10 +7133,10 @@ func _start_mouse_hold(ev: InputEventMouseButton) -> void:
 	_mouse_hold_cursor = cursor
 	_mouse_press_start_msec = Time.get_ticks_msec()
 	_mouse_steps_sent = 0
-	_mouse_send_step()
+	_mouse_send_step("mouse-press")
 
 
-func _mouse_send_step() -> void:
+func _mouse_send_step(reason: String = "mouse-press") -> void:
 	## 今のカーソル方向へ1歩(斜めは2行)送る。
 	if _mouse_hold_cursor.is_empty():
 		return
@@ -6966,6 +7151,14 @@ func _mouse_send_step() -> void:
 	_mouse_steps_sent += 1
 	# キー経路と同じく、送った時刻がリピートのペーシング起点。
 	_mouse_last_repeat = Time.get_ticks_msec()
+	if _ime_trace_enabled():
+		var press_age := -1
+		if _mouse_press_start_msec > 0:
+			press_age = _mouse_last_repeat - _mouse_press_start_msec
+		_move_trace("reason=%s cmd=\"%s\" start_ms=%d interval_ms=%d cursor=%s press_age_ms=%d steps=%d" % [
+			reason, ",".join(commands), _repeat_start_ms(),
+			_repeat_min_interval_ms(), _mouse_hold_cursor,
+			press_age, _mouse_steps_sent])
 
 
 func _mouse_repeat_start_tick() -> void:
@@ -7004,7 +7197,7 @@ func _mouse_repeat_send_if_ready() -> void:
 		var cursor := _mouse_cursor_at(_mouse_last_pos)
 		if not cursor.is_empty():
 			_mouse_hold_cursor = cursor
-	_mouse_send_step()
+	_mouse_send_step("mouse-repeat")
 
 
 func _mouse_repeat_fallback_tick() -> void:

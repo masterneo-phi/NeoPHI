@@ -103,7 +103,9 @@ func _run() -> void:
 	tab.call("_repeat_start_tick")
 	check_eq(_queue(tab).size(), 1, "s161 tick during start wait no second")
 	# 待ち明け: 地図が来なくても tick で2歩目が出る。
-	tab.set("_held_repeat_base_msec", Time.get_ticks_msec() - 200)
+	# 第169段: キーボードは100ms量子化で実効300ms。上の
+	# _repeat_on_map で最初の地図応答 (ゲート) は消費済み。
+	tab.set("_held_repeat_base_msec", Time.get_ticks_msec() - 300)
 	tab.call("_repeat_start_tick")
 	check_eq(_queue(tab).size(), 2, "s161 second step after start wait")
 	# 3歩目はリピート開始済みなので間隔だけ。
