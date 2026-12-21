@@ -31,7 +31,14 @@ var _anim_frame := 0
 var _resize_msec := -1000000
 var _resize_frame := -1000000
 ## リサイズ由来の描き直しが保留中か (第145段)。
+## 第171段: 保留はこのフラグ1件だけに合体し、待ちは
+## call_deferred の自己再投入ではなく process_frame の
+## await で行う (同一 flush 内で回り続けないため)。
 var _resize_pending := false
+## テスト用: リサイズ待ちループの起床回数と、静定後に
+## 描き直しを予約した回数 (第171段)。
+var _resize_wait_wakes := 0
+var _resize_redraws := 0
 ## リサイズが落ち着いたとみなす条件 (第145段): 最後の
 ## リサイズから 1 フレーム経過、または 200 ミリ秒経過の
 ## 早い方。
@@ -138,18 +145,33 @@ func _on_resized_settle() -> void:
 	if _resize_pending:
 		return
 	_resize_pending = true
-	call_deferred("_resize_tick")
+	_resize_wait()
 
 
-func _resize_tick() -> void:
+func _resize_wait() -> void:
 	## リサイズが落ち着いたら、保留した描き直しを実行する。
-	## まだ続いていたら、次のフレームで見直す (第145段)。
-	if Engine.get_process_frames() - _resize_frame >= RESIZE_SETTLE_FRAMES \
-			or Time.get_ticks_msec() - _resize_msec >= RESIZE_SETTLE_MSEC:
-		_resize_pending = false
-		queue_redraw()
-		return
-	call_deferred("_resize_tick")
+	## まだ続いていたら、次のフレームで見直す (第145段の
+	## 意図)。第171段: 待ちは call_deferred の自己再投入に
+	## しない。deferred キューの flush 中は process frame が
+	## 進まないため、自己再投入型は同一 flush 内で回り続け
+	## て MessageQueue を埋め得た。保留フラグで待ちループは
+	## 1件だけにし、起床は process_frame ごとに1回だけに
+	## する。
+	while _resize_pending:
+		if Engine.get_process_frames() - _resize_frame >= RESIZE_SETTLE_FRAMES \
+				or Time.get_ticks_msec() - _resize_msec >= RESIZE_SETTLE_MSEC:
+			_resize_pending = false
+			_resize_redraws += 1
+			queue_redraw()
+			return
+		if not is_inside_tree():
+			_resize_pending = false
+			return
+		await get_tree().process_frame
+		_resize_wait_wakes += 1
+		if not is_inside_tree():
+			_resize_pending = false
+			return
 
 
 func debug_resize_pending() -> bool:

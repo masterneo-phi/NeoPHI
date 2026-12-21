@@ -79,6 +79,28 @@ class Segment:
 	var _image_origin := Vector2i.ZERO
 	var _changed: Array = []
 	var _image_stale := true
+	## 第170段: 作り直しで外した旧テクスチャの保持 bin。
+	## 描画キューに残った RID を即解放しない。
+	var _retired: Array = []  # [Texture2D, 解放してよいフレーム]
+
+	func _replace_texture(tex: ImageTexture) -> void:
+		if _texture != null and _texture != tex:
+			_retired.append([_texture,
+				Engine.get_process_frames() + 180])
+		_texture = tex
+		_prune_retired()
+
+	func _prune_retired(now_frame: int = -1) -> void:
+		if _retired.is_empty():
+			return
+		var now := now_frame if now_frame >= 0 \
+			else Engine.get_process_frames()
+		_retired = _retired.filter(
+			func(entry: Array) -> bool: return int(entry[1]) > now)
+
+	## テスト用: 保持 bin のテクスチャ数。
+	func debug_retired_count() -> int:
+		return _retired.size()
 
 	func cell_count() -> int:
 		return cells.size()
@@ -136,9 +158,20 @@ class Segment:
 	func positions_of_chip(chip: int) -> Array:
 		return _chip_index.get(chip, [])
 
+	## テクスチャ化する区画の上限 (第170段)。照合のずれ等で
+	## bounds が異常に広がった記録では、巨大画像の確保自体が
+	## 描画側を落としかねないため、テクスチャを作らない
+	## (記録自体は残り、縮小マップだけ出なくなる)。
+	const MAX_TEXTURE_AXIS := 8192
+	const MAX_TEXTURE_AREA := 64 * 1024 * 1024
+
 	func texture() -> Texture2D:
 		## 1セル=1px の画像を返す。変更分だけ描き直す。
 		if not has_bounds or bounds.size.x <= 0 or bounds.size.y <= 0:
+			return null
+		if bounds.size.x > MAX_TEXTURE_AXIS \
+				or bounds.size.y > MAX_TEXTURE_AXIS \
+				or bounds.size.x * bounds.size.y > MAX_TEXTURE_AREA:
 			return null
 		if _image == null or _image_stale \
 				or _image.get_width() != bounds.size.x \
@@ -161,13 +194,15 @@ class Segment:
 					_paint(pos)
 				_changed.clear()
 			_image_stale = false
-			_texture = ImageTexture.create_from_image(_image)
+			_replace_texture(ImageTexture.create_from_image(_image))
 		elif not _changed.is_empty():
 			_apply_changed()
-			if _texture != null:
-				_texture.update(_image)
-			else:
-				_texture = ImageTexture.create_from_image(_image)
+			# 第170段: 既存テクスチャのその場更新
+			# (ImageTexture.update) は、描画キューに残った
+			# 同じ RID を描画側が読んでいる最中に書き換える
+			# 形になるため、新規テクスチャへ差し替えて旧を
+			# 保持 bin へ移す。
+			_replace_texture(ImageTexture.create_from_image(_image))
 		return _texture
 
 	func _apply_changed() -> void:

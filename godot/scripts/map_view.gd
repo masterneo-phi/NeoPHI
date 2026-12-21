@@ -494,6 +494,12 @@ func set_automap(seg: PhiAutomap.Segment, pos: Vector2i, dir_num: int) -> void:
 	_automap_segment = seg
 	_automap_pos = pos
 	_automap_dir = dir_num
+	# 第170段: 縮小マップのテクスチャ生成・更新は描画
+	# コールバックの外で済ませる (_draw の中では作らない)。
+	# 隠れたタブでは生成を遅らせ、有効化時
+	# (PhiCharacter.prepare_for_activation) に作る。
+	if seg != null and seg.has_bounds and is_visible_in_tree():
+		seg.texture()
 	queue_redraw()
 
 
@@ -822,6 +828,45 @@ var _chip_texs16_key := ""
 var _draw_prep: Dictionary = {}
 var _prev_draw_prep: Dictionary = {}
 var _items_tex: Texture2D = null
+## 第170段: キャッシュ破棄で外したテクスチャの保持 bin。
+## 描画コマンドは RID だけを保持するため、キューに残った
+## フレームが参照するテクスチャを即解放すると、描画側
+## (Metal/MoltenVK) が解放済み RID を触る恐れがある。
+## 外した分は RETIRE_KEEP_FRAMES フレームだけ参照を保持して
+## から解放する (描画キューの消化はフレーム単位のため)。
+const RETIRE_KEEP_FRAMES := 180
+var _retired_textures: Array = []  # [Texture2D, 解放してよいフレーム]
+
+
+func _retire_texture_dict(dict: Dictionary) -> void:
+	## dict のテクスチャを保持 bin へ移して dict を空にする。
+	var expiry := Engine.get_process_frames() + RETIRE_KEEP_FRAMES
+	for tex_v in dict.values():
+		if tex_v == null:
+			continue
+		var already := false
+		for entry in _retired_textures:
+			if entry[0] == tex_v:
+				already = true
+				break
+		if not already:
+			_retired_textures.append([tex_v, expiry])
+	dict.clear()
+
+
+func _prune_retired_textures(now_frame: int = -1) -> void:
+	## 保持期限を過ぎたテクスチャの参照を落として解放する。
+	if _retired_textures.is_empty():
+		return
+	var now := now_frame if now_frame >= 0 \
+		else Engine.get_process_frames()
+	_retired_textures = _retired_textures.filter(
+		func(entry: Array) -> bool: return int(entry[1]) > now)
+
+
+## テスト用: 保持 bin のテクスチャ数。
+func debug_retired_texture_count() -> int:
+	return _retired_textures.size()
 
 ## 浮き数字などの基準点。名前 → 地図の絵の中の座標(中心x、頭の上y)。
 var _anchors: Dictionary = {}
@@ -1281,6 +1326,13 @@ func set_map(event: Dictionary, p_assets: GameAssets, p_mapset: String, defines:
 				_faced_anchor = Vector2(fx * CHIP_SIZE + CHIP_SIZE / 2,
 					fy * CHIP_SIZE + head_top + relief_offset_y_wh(ev_cells, dims.x, dims.y, fx, fy))
 	_update_pet_trails(event, dims, scrolled)
+	# 第170段: 描画前にテクスチャを生成し、保持 bin の
+	# 期限切れを解放する (昇格フレームでも _draw 内で作らない)。
+	# 隠れたタブでは生成を有効化時まで遅らせる (全接続直後に
+	# 全タブ分の生成が同時に走るのを避ける)。
+	if is_visible_in_tree():
+		_prewarm_map_textures()
+	_prune_retired_textures()
 	_update_zoom()
 	queue_redraw()
 
@@ -1711,6 +1763,8 @@ func hover_text_for(cname: String) -> String:
 func set_defines16(defines: Dictionary) -> void:
 	_defines16 = defines.duplicate()
 	_load_chip_texs16()
+	if is_visible_in_tree():
+		_prewarm_map_textures()
 	queue_redraw()
 
 
@@ -1721,6 +1775,8 @@ func refresh_mapsets(p_mapset: String, defines: Dictionary) -> void:
 	mapset = p_mapset
 	_defines = defines.duplicate()
 	_load_chip_texs()
+	if is_visible_in_tree():
+		_prewarm_map_textures()
 	queue_redraw()
 
 
@@ -1745,8 +1801,9 @@ func _load_chip_texs(force := false) -> void:
 	_chip_texs = [null, null, null, null]
 	_sheet_images.clear()
 	_toned_cache.clear()
-	_toned_tex_cache.clear()
-	_relief_cache.clear()
+	# 第170段: テクスチャは即解放せず保持 bin へ移す。
+	_retire_texture_dict(_toned_tex_cache)
+	_retire_texture_dict(_relief_cache)
 	if assets == null:
 		return
 	_chip_texs[0] = assets.chip(mapset)
@@ -1768,8 +1825,9 @@ func _load_chip_texs16(force := false) -> void:
 		null, null, null, null, null, null, null, null]
 	_sheet_images.clear()
 	_toned_cache.clear()
-	_toned_tex_cache.clear()
-	_relief_cache.clear()
+	# 第170段: テクスチャは即解放せず保持 bin へ移す。
+	_retire_texture_dict(_toned_tex_cache)
+	_retire_texture_dict(_relief_cache)
 	if assets == null:
 		return
 	_chip_texs16[0] = assets.chip(mapset)
@@ -1778,6 +1836,69 @@ func _load_chip_texs16(force := false) -> void:
 	for slot in range(4, 16):
 		if _defines16.has(slot):
 			_chip_texs16[slot] = assets.chip(str(_defines16[slot]))
+
+
+func _prewarm_map_textures() -> void:
+	## 第170段: 次の _draw で使うテクスチャ (起伏合成・色調・
+	## キャラ・発光/影) を描画コールバックの外で生成しておく。
+	## 描画中の ImageTexture 生成は Metal ではそのフレームに
+	## アップロードされず白く描かれる既知問題があり
+	## (reload_cached_textures のコメント参照)、地図昇格で
+	## 一斉に新規生成が走る経路を描画の外へ移す。
+	_glow_texture()
+	_shadow_texture()
+	if _event.is_empty():
+		return
+	if assets != null:
+		for ch_v in _event.get("chars", []):
+			var ch: Dictionary = ch_v
+			assets.chara(str(ch.get("name", "")), str(ch.get("gra", "")),
+				int(ch.get("default", 0)))
+	var dims := grid_dims(_event)
+	_prewarm_frame_textures(_event.get("cells", []), dims, _draw_prep)
+	if not _prev_cells.is_empty() \
+			and _prev_cells.size() == dims.x * dims.y:
+		_prewarm_frame_textures(_prev_cells, dims, _prev_draw_prep)
+
+
+func _prewarm_frame_textures(cells: Array, dims: Vector2i,
+		prep: Dictionary) -> void:
+	## 1フレーム分の起伏/色調テクスチャを生成しておく。
+	## 判定は _draw_cell_row と同じ (prep があればそれを使う)。
+	if cells.is_empty() or not _any_sheet():
+		return
+	var flat_r: Array = prep.get("relief", [])
+	var flat_h: Array = prep.get("heights", [])
+	var have_prep := flat_r.size() == dims.x * dims.y \
+		and flat_h.size() == dims.x * dims.y
+	var water: Variant = prep.get("water", null)
+	if water == null:
+		water = build_water_grid_wh(cells, dims.x, dims.y)
+	for row in range(dims.y):
+		for col in range(dims.x):
+			var idx := row * dims.x + col
+			if idx >= cells.size():
+				continue
+			var cell: Dictionary = cells[idx]
+			var relief := bool(flat_r[idx]) if have_prep \
+				else relief_involved_wh(cells, dims.x, dims.y, col, row)
+			if not relief:
+				continue
+			var sheet := _sheet_for(cell)
+			if sheet == null:
+				continue
+			relief_cell_texture_wh(cells, dims.x, dims.y, col, row)
+			var h := int(flat_h[idx]) if have_prep \
+				else height_at_wh(cells, dims.x, dims.y, col, row)
+			if int(cell.get("chip", 0)) == WATER_BYTE:
+				var patterns := water_quarter_patterns(water, row, col)
+				for q in range(4):
+					var hit: Variant = water_quarter_chip(q, patterns[q])
+					if hit != null:
+						_toned_chip_texture(sheet, int(hit[0]), h)
+			if (int(cell.get("attr", 0)) & 0x08) != 0:
+				_toned_chip_texture(sheet,
+					_board_chip_index(int(cell.get("chip", 0))), h)
 
 
 ## セルの指すシート。無ければ null。v6 のセルは枠番号 (slot) を
@@ -2096,6 +2217,7 @@ func reload_cached_textures() -> void:
 		for ch_name in _last_charas:
 			var ch: Dictionary = _last_charas[ch_name]
 			assets.chara(str(ch.get("name", "")), str(ch.get("gra", "")), int(ch.get("default", 0)))
+	_prewarm_map_textures()
 	queue_redraw()
 
 
@@ -3698,6 +3820,7 @@ func needs_animation() -> bool:
 
 
 func _process(_delta: float) -> void:
+	_prune_retired_textures()
 	# 非表示タブの地図は描かない (第157段)。Philly は
 	# アクティブなタブしか描かない。演出の期限切れだけ
 	# 進めておけば、戻った時に古い絵は残らない。

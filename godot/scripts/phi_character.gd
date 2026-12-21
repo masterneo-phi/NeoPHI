@@ -277,7 +277,17 @@ var _img_rebuild_queued := false
 var _log_resize_msec := -1000000
 var _log_resize_frame := -1000000
 ## リサイズ由来の描き直し要求が保留中か (第145段)。
+## 第171段: 保留はこのフラグ1件だけに合体し、待ちは
+## call_deferred の自己再投入ではなく process_frame の
+## await で行う (同一 flush 内で回り続けないため)。
 var _log_resize_rebuild_pending := false
+## テスト用: リサイズ待ちループの起床回数と、静定後に
+## 描き直しを予約した回数 (第171段)。
+var _log_resize_wait_wakes := 0
+var _log_resize_rebuilds := 0
+## 入力欄高さ合わせの予約が保留中か (第171段)。
+## input_split.resized 連発でも予約は1件だけに合体する。
+var _apply_input_height_queued := false
 ## リサイズが落ち着いたとみなす条件 (第145段): 最後の
 ## リサイズから 1 フレーム経過、または 250 ミリ秒経過の
 ## 早い方。フレーム基準があるので、止まったリサイズへの
@@ -662,8 +672,24 @@ func bgm_resolved_path() -> String:
 	return PhiSoundPaths.resolve_bgm(bgm_name, _assets.philly_roots)
 
 
+func prepare_for_activation() -> void:
+	## 第170段: タブを初めて表示する前に、地図まわりの
+	## テクスチャ生成・更新を描画コールバックの外で済ませる。
+	## 全接続直後は隠れたタブが地図受信・昇格の途中で、
+	## 初回 _draw の中で起伏/キャラ/縮小マップの生成が
+	## 一斉に走る形になっていた (接続直後にタブを押すと
+	## 落ちる報告への対策)。Main は visible=true の前に呼ぶ。
+	if map_view != null:
+		map_view._prewarm_map_textures()
+	if _automap != null and _automap.segment != null \
+			and _automap.segment.has_bounds:
+		_automap.segment.texture()
+
+
 func set_active(active: bool) -> void:
 	_is_active = active
+	if active:
+		prepare_for_activation()
 	if not active:
 		# 第158段: タブ切替で離しイベントが元のタブへ届かず、
 		# 裏のタブが歩き続けることがあった。非アクティブ化で
@@ -926,6 +952,9 @@ func _try_talk_add_recall(code: String, shift: bool, ctrl: bool, alt: bool, meta
 func _exit_tree() -> void:
 	## タブを閉じる・アプリ終了の時に、自動保存の残りを書き出す。
 	_flush_log_save()
+	# 第170段: 受信スレッドを残したまま解放しない。
+	if session != null:
+		session.shutdown_for_quit()
 
 
 func _process(_delta: float) -> void:
@@ -2943,8 +2972,26 @@ func _apply_input_height() -> void:
 
 func _on_input_split_resized() -> void:
 	# 配置が済んでから合わせる(すきまの実測は子の位置が
-	# 決まっていないと取れないため、フレームの終わりに回す)。
-	call_deferred("_apply_input_height")
+	# 決まっていないと取れないため、次のフレームに回す)。
+	# 第171段: resized 連発でも予約は1件だけに合体し、
+	# 待ちは call_deferred ではなく process_frame の await
+	# にする (MessageQueue を行・フレーム単位で埋めない。
+	# 合体した deferred 1件だけだと初期レイアウトの途中の
+	# 大きさで合わせてしまい収束しないため、レイアウトが
+	# 1フレーム進んでから合わせる)。
+	if _apply_input_height_queued:
+		return
+	if not is_inside_tree():
+		return
+	_apply_input_height_queued = true
+	_apply_input_height_wait()
+
+
+func _apply_input_height_wait() -> void:
+	await get_tree().process_frame
+	_apply_input_height_queued = false
+	if is_inside_tree():
+		_apply_input_height()
 
 
 func _on_input_split_dragged(offset: int) -> void:
@@ -3131,7 +3178,13 @@ func _check_bigmap_watchdog(now_ms: int) -> void:
 		_bigmap_watch_since = now_ms
 	elif now_ms - _bigmap_watch_since >= BIGMAP_WATCHDOG_MSEC:
 		_bigmap_watch_since = 0
-		if _bigmap_attempts < BIGMAP_MAX_ATTEMPTS:
+		if session.map_size == 315 and _bigmap_attempts >= 2:
+			# 第170段: 315 に無言のサーバ (Gateway/ハブ等) は
+			# 再送を重ねても返事が来ない。1回の再送で見切って
+			# 121 へ落とし、「要求315/実フレーム7x7」のまま
+			# 地図再送と描画準備が繰り返される時間を縮める。
+			_do_fallback_newmap(true)
+		elif _bigmap_attempts < BIGMAP_MAX_ATTEMPTS:
 			_bigmap_attempts += 1
 			session.send_line("#ex-map size=%d" % session.map_size)
 		elif session.map_size == 315:
@@ -3411,6 +3464,11 @@ func disconnect_force() -> void:
 		map_view.set_session_live(false)
 	session.disconnect_force()
 	_on_session_closed()
+
+
+func shutdown_for_quit() -> void:
+	## アプリ終了時に受信スレッドを必ず止める (第170段)。
+	session.shutdown_for_quit()
 
 
 ## 世界移動の確認への答え (Main のダイアログから)。
@@ -5165,22 +5223,44 @@ func _queue_log_rebuild_after_resize() -> void:
 	## 全体描き直しが走るのを防ぎ、最終サイズで1回だけ
 	## 描き直す。他の由来 (画像到着・文字サイズ変更等) の
 	## 要求は、従来どおり _queue_log_rebuild が即座に受ける。
+	## 第171段: 待ちは call_deferred の自己再投入にしない。
+	## deferred キューの flush 中は process frame が進まない
+	## ため、自己再投入型は終了条件 (フレーム差) が進まず、
+	## resized で時刻印が更新され続けると同一 flush 内で
+	## 回り続けて MessageQueue (32MB) を埋め、Godot の
+	## statistics() 診断側のバグで落ち得た。保留フラグで
+	## 待ちループは1件だけにし、起床は process_frame ごとに
+	## 1回だけにする。
 	if _log_resize_rebuild_pending:
 		return
 	_log_resize_rebuild_pending = true
-	call_deferred("_log_resize_rebuild_tick")
+	_log_resize_rebuild_wait()
 
 
-func _log_resize_rebuild_tick() -> void:
-	## リサイズが落ち着いたら、保留した描き直しを実行する。
-	## まだリサイズが続いていたら、次のフレームで見直す
-	## (第145段)。
-	if Engine.get_process_frames() - _log_resize_frame >= LOG_RESIZE_SETTLE_FRAMES \
-			or Time.get_ticks_msec() - _log_resize_msec >= LOG_RESIZE_SETTLE_MSEC:
-		_log_resize_rebuild_pending = false
-		_queue_log_rebuild()
-		return
-	call_deferred("_log_resize_rebuild_tick")
+func _log_resize_rebuild_wait() -> void:
+	## リサイズが落ち着くまで process_frame ごとに1回だけ
+	## 見直し、静定したら保留した描き直しを1回だけ予約する
+	## (第145段の意図、第171段で待ち方を変更)。
+	while _log_resize_rebuild_pending:
+		if Engine.get_process_frames() - _log_resize_frame >= LOG_RESIZE_SETTLE_FRAMES \
+				or Time.get_ticks_msec() - _log_resize_msec >= LOG_RESIZE_SETTLE_MSEC:
+			_log_resize_rebuild_pending = false
+			_log_resize_rebuilds += 1
+			_queue_log_rebuild()
+			return
+		if not is_inside_tree():
+			_log_resize_rebuild_pending = false
+			return
+		await get_tree().process_frame
+		_log_resize_wait_wakes += 1
+		if not is_inside_tree():
+			_log_resize_rebuild_pending = false
+			return
+
+
+func debug_log_resize_pending() -> bool:
+	## テスト用: リサイズ後の描き直しが保留中か (第171段)。
+	return _log_resize_rebuild_pending
 
 
 ## 1回の表示で出す最大行数と時間 (ミリ秒)。残りは次の

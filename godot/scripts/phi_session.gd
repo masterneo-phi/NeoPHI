@@ -147,7 +147,14 @@ var _warned := false
 # -- 世界移動の状態 -------------------------------------------------
 ## "" = 移動していない。"confirm" = 確認待ち、"connecting" = 移動先へ
 ## 接続中、"reserve" = `#rsv-ok` 待ち、"trans" = `#trs-ok` 待ち。
-var _transfer_stage := ""
+## 第170段: 受信スレッドへは String を直接読ませず、setter で
+## 同期する bool フラグ (_reader_paused) だけを見せる
+## (参照カウント付き String の並行読み書きを避ける)。
+var _transfer_stage := "":
+	set(value):
+		_transfer_stage = value
+		_reader_paused = value != ""
+var _reader_paused := false
 var _transfer_host := ""
 var _transfer_port := 0
 var _transfer_deadline := 0
@@ -662,8 +669,9 @@ func _reader_loop() -> void:
 	## ソケットの読み取りと outbox の送出だけを行う。
 	## 行への分割や解釈はメインスレッド (従来どおり)。
 	var out_rest := PackedByteArray()
+	var was_connected := false
 	while not _reader_stop:
-		if _transfer_stage != "":
+		if _reader_paused:
 			# 世界移動の手順中はメインスレッドが直接読む。
 			OS.delay_msec(2)
 			continue
@@ -673,12 +681,24 @@ func _reader_loop() -> void:
 			continue
 		peer.poll()
 		_status_cache = peer.get_status()
+		if _status_cache == StreamPeerTCP.STATUS_CONNECTED:
+			was_connected = true
+		elif not was_connected:
+			# 第170段: 接続が確立する前のソケットへ読み書き
+			# しない (未接続ソケットへの get_available_bytes は
+			# エラーを出し続け、ネイティブ側の状態も不定)。
+			# 状態の観測だけ続けて、メイン側の処理を待つ。
+			# 一度つながった後は、切断直前の残りバイトを
+			# 拾えるよう従来どおり読みを試みる。
+			OS.delay_msec(2)
+			continue
 		_outbox_mutex.lock()
 		if not _outbox_bytes.is_empty():
 			out_rest.append_array(_outbox_bytes)
 			_outbox_bytes = PackedByteArray()
 		_outbox_mutex.unlock()
-		if not out_rest.is_empty():
+		if not out_rest.is_empty() \
+				and _status_cache == StreamPeerTCP.STATUS_CONNECTED:
 			var r := peer.put_partial_data(out_rest)
 			if r[0] == OK:
 				var sent: int = r[1]
@@ -716,10 +736,26 @@ func _reader_loop() -> void:
 		_tcp.put_partial_data(out_rest)
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE:
-		# 解放時にスレッドを残さない (通常は切断処理で停止済み)。
-		_reader_stop = true
+func shutdown_for_quit() -> void:
+	## アプリ終了専用の停止 (第170段)。正常ログアウトの完了
+	## 待ち (disconnect_graceful) のまま終了すると受信
+	## スレッドが残り、エンジン終了時の Thread 破棄で
+	## 落ちる事がある。送出済みの exit を直接送り切ってから
+	## スレッドを止めて wait し、ソケットを閉じる。
+	_logout_pending = false
+	_logout_close_seen = false
+	_cancel_transfer_for_close()
+	_stop_reader_draining_outbox()
+	_try_flush()
+	if _tcp != null:
+		_tcp.disconnect_from_host()
+	_state = "closed"
+
+
+# 注: NOTIFICATION_PREDELETE ではスクリプト実体が既に無効で
+# メソッドもメンバも触れないため、解放時の後始末には使えない
+# (第170段で実測)。受信スレッドは切断・タブ終了・アプリ終了の
+# 各経路で明示的に止める (disconnect_* / shutdown_for_quit)。
 
 
 func has_pending_lines() -> bool:

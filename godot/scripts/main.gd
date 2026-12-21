@@ -1541,6 +1541,17 @@ func _quit() -> void:
 	_save_tab_session()
 	for tab in _tabs:
 		tab.disconnect_graceful()
+	# 第170段: ログアウト完了待ちのまま終了しても受信
+	# スレッドを残さない。進行中の HTTP (更新チェック・
+	# unew・リンク画像) も止めてから終了する。
+	for tab in _tabs:
+		tab.shutdown_for_quit()
+	if _update_http != null:
+		_update_http.cancel_request()
+	if _unew_http != null:
+		_unew_http.cancel_request()
+	if _image_request != null:
+		_image_request.cancel_request()
 	get_tree().quit()
 
 
@@ -1870,6 +1881,8 @@ func _activate_tab(tab: PhiCharacter) -> void:
 	if idx < 0:
 		return
 	_active_index = idx
+	# 第170段: 表示する前に描画準備 (テクスチャ生成) を済ませる。
+	tab.prepare_for_activation()
 	for i in range(_tabs.size()):
 		var t := _tabs[i]
 		t.visible = (i == idx)
@@ -1897,6 +1910,9 @@ func _close_tab(tab: PhiCharacter) -> void:
 	if _tab_drag_tab == tab:
 		_end_tab_drag()
 	tab.disconnect_graceful()
+	# 第170段: ログアウト完了待ちでも受信スレッドを残さない
+	# (タブが消えると poll が止まり、完了処理が来ないため)。
+	tab.shutdown_for_quit()
 	for i in range(_tab_buttons.size()):
 		if _tab_buttons[i]["tab"] == tab:
 			(_tab_buttons[i]["holder"] as Control).queue_free()

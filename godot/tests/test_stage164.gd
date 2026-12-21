@@ -280,14 +280,14 @@ func _test_negotiation() -> void:
 	check(session.map_size == 315 and queue.has("#ex-map size=315"),
 		"s164 retries 315 on next world")
 
-	# (4) 古いサーバが 315 を無視して 7x7 のまま: 再送を
-	# 尽くしたら 11x11 要求へフォールバックする。
+	# (4) 古いサーバが 315 を無視して 7x7 のまま: 1回の
+	# 再送で見切って 11x11 要求へフォールバックする
+	# (第170段で早期化。Gateway/ハブの無言応答対策)。
 	queue.clear()
-	for t in [2801, 4301, 4302, 5802]:
+	for t in [2801, 4301, 4302]:
 		tab.call("_check_bigmap_watchdog", t)
 	check(session.map_size == 315, "s164 still retrying 315")
-	tab.call("_check_bigmap_watchdog", 5803)
-	tab.call("_check_bigmap_watchdog", 7303)
+	tab.call("_check_bigmap_watchdog", 5802)
 	check(session.map_size == 121, "s164 ignored 315 falls back to 121")
 	check(queue.has("#ex-map size=121"), "s164 fallback asks size=121")
 	check(session.desired_map_size == 315,

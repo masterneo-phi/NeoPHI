@@ -18,6 +18,9 @@ func set_segment(seg: PhiAutomap.Segment, self_pos: Vector2i, show_self: bool) -
 	_segment = seg
 	_self_pos = self_pos
 	_show_self = show_self
+	# 第170段: テクスチャ生成・更新は描画の外で済ませる。
+	if seg != null and seg.has_bounds:
+		seg.texture()
 	queue_redraw()
 
 

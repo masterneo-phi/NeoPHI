@@ -56,6 +56,47 @@ var _button_index: Variant = null # パース済みの Buttons/Index.txt
 var _cursors: Dictionary = {} # カーソル名 → {"texture": ImageTexture, "hotspot": Vector2i}
 var _log_css: Variant = null # パース済みの Style/Log.css
 var _menu_visibility: Variant = null # パース済みの Style/Menu.txt
+## 第170段: キャッシュ破棄で外したテクスチャの保持 bin。
+## 全タブ共有のため、あるタブの破棄が別タブの描画キューに
+## 残った RID を即解放しないよう、短時間保持してから解放する。
+const _RETIRE_KEEP_FRAMES := 180
+var _retired: Array = []  # [Texture2D, 解放してよいフレーム]
+
+
+func _retire_dict(dict: Dictionary) -> void:
+	var expiry := Engine.get_process_frames() + _RETIRE_KEEP_FRAMES
+	for tex_v in dict.values():
+		_retire_one(tex_v, expiry)
+	dict.clear()
+
+
+func _retire_one(tex_v: Variant, expiry: int) -> void:
+	if tex_v == null or tex_v is bool:
+		return
+	# カーソルは {"texture": ..., "hotspot": ...} の形。
+	var tex: Variant = tex_v
+	if tex_v is Dictionary:
+		tex = (tex_v as Dictionary).get("texture")
+	if tex == null:
+		return
+	for entry in _retired:
+		if entry[0] == tex:
+			return
+	_retired.append([tex, expiry])
+
+
+func _prune_retired(now_frame: int = -1) -> void:
+	if _retired.is_empty():
+		return
+	var now := now_frame if now_frame >= 0 \
+		else Engine.get_process_frames()
+	_retired = _retired.filter(
+		func(entry: Array) -> bool: return int(entry[1]) > now)
+
+
+## テスト用: 保持 bin のテクスチャ数。
+func debug_retired_count() -> int:
+	return _retired.size()
 
 
 func _init() -> void:
@@ -76,12 +117,13 @@ func setup(p_philly_roots: Array[String], p_chip_dirs: Array[String], p_chara_di
 
 func clear_cache() -> void:
 	## グラフィックスのキャッシュを全部捨てる(「グラキャッシュ初期化」)。
-	## 次に使う時にファイルを読み直す。
-	_cache.clear()
-	_converted.clear()
+	## 次に使う時にファイルを読み直す。テクスチャは即解放せず
+	## 保持 bin へ移す (第170段)。
+	_retire_dict(_cache)
+	_retire_dict(_converted)
 	_dirs.clear()
 	_button_index = null
-	_cursors.clear()
+	_retire_dict(_cursors)
 	_log_css = null
 	_menu_visibility = null
 	_aliases = _load_aliases()
@@ -241,8 +283,10 @@ func _open_image(abs_path: String, convert: String) -> Variant:
 
 
 func _remember(key: String, tex: ImageTexture) -> ImageTexture:
+	_prune_retired()
 	if _cache.size() >= _CACHE_LIMIT:
-		_cache.clear()
+		# 上限到達の全消しでも即解放しない (第170段)。
+		_retire_dict(_cache)
 	_cache[key] = tex
 	return tex
 
@@ -256,14 +300,28 @@ func chara(chara_name: String, gra: String, code: int) -> Variant:
 	var key := "chara?%s&%s&%d&" % [chara_name, gra, code]
 	var cached: Variant = _cache.get(key)
 	if cached != null:
-		return cached
+		# false は「見つからなかった」記録 (第170段)。
+		return cached if cached is Texture2D else null
 	var path: Variant = _chara_path(chara_name, gra, code)
 	if path == null:
+		_remember_missing(key)
 		return null
 	var tex: Variant = _open_image(path, "colorkey")
 	if tex == null:
+		_remember_missing(key)
 		return null
 	return _remember(key, tex)
+
+
+func _remember_missing(key: String) -> void:
+	## 第170段: 見つからなかった事も覚える。従来は欠落グラの
+	## キャラが居る間、描画のたびにフォルダ探索が走っていた
+	## (ゲート等のオブジェが多い場所で初回描画が重くなる)。
+	## 素材を追加したら「グラキャッシュ初期化」で消える。
+	_prune_retired()
+	if _cache.size() >= _CACHE_LIMIT:
+		_retire_dict(_cache)
+	_cache[key] = false
 
 
 func _chara_path(chara_name: String, gra: String, code: int) -> Variant:

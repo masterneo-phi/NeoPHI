@@ -962,6 +962,26 @@ PHI（Phantasmal Island）のための新しいクライアント「NeoPHI」と
 - テスト: test_stage169 52 checks、test_stage168 19 checks、
   いずれも 0 failures
 
+- 裏タブ初回表示時のクラッシュ修正（第170・171段、バージョン
+  1.0.3）: 9タブ全接続後、裏で接続が終わっていたタブを
+  初めて表に出すと落ちる件を直した。原因はログ欄リサイズ後の
+  描き直し待ちが call_deferred で自分を再投入し続け、Godot の
+  deferred キュー（MessageQueue）を上限まで埋めることだった。
+  ログ欄と Eagle 窓のリサイズ待ちを process_frame の await
+  方式へ替え、単一の保留フラグで待ちを1件に合体した。
+  あわせて接続直後のタブ切り替え時の描画準備を安全化した
+  （テクスチャ生成を描画外へ、オートマップのその場更新廃止、
+  キャッシュ破棄時の即解放廃止、巨大オートマップ記録の
+  ガード、新マップ要求に無言のサーバへの早期11x11
+  フォールバック、欠落グラの負キャッシュ、終了時の
+  受信スレッド停止）。MacBook Neo（A18 Pro）実機で
+  落ちなくなったことを確認済み
+- テスト: test_stage171 31 checks、test_stage170 39 checks、
+  test_stage164 68 checks、test_stage166 20 checks、
+  test_stage157 13 checks、test_parser 103 steps、
+  test_layout 225 checks、test_stage121 82 checks、
+  いずれも 0 failures
+
 ## PHIDM_NEO（サーバ）の履歴
 
 - 元の C ソース（rel5g_MasterGate_plus）を C++ へ全 16 モジュール
