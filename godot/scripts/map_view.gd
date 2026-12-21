@@ -811,6 +811,16 @@ var _sheet_images: Dictionary = {}
 var _toned_cache: Dictionary = {}
 var _toned_tex_cache: Dictionary = {}
 var _relief_cache: Dictionary = {}
+## 第166段: シート表を取り直した時の署名。同じ署名なら
+## 起伏キャッシュを捨てない (従来は地図フレームごとに
+## _load_chip_texs が走り、起伏テクスチャを作り直していた)。
+var _chip_texs_key := ""
+var _chip_texs16_key := ""
+## 第166段: 描画準備 (水グリッド・起伏対象・段数) の
+## 地図フレーム単位キャッシュ。_draw はスクロール・アニメで
+## 同じフレームを何度も描くので、セル走査は set_map で1回。
+var _draw_prep: Dictionary = {}
+var _prev_draw_prep: Dictionary = {}
 var _items_tex: Texture2D = null
 
 ## 浮き数字などの基準点。名前 → 地図の絵の中の座標(中心x、頭の上y)。
@@ -1201,7 +1211,14 @@ func set_map(event: Dictionary, p_assets: GameAssets, p_mapset: String, defines:
 	var scrolled := _scroll_t == 0.0 and not _prev_cells.is_empty()
 	var dims := grid_dims(event)
 	var center := self_cell_of(event)
-	_prev_self_cell_for_pet = self_cell_of(_event) if not _event.is_empty() else Vector2i(-1, -1)
+	# 前フレームの自画面位置は、同じ盤面寸法の時だけ意味がある
+	# (第166段)。7x7→21x15 昇格時に旧中心 (3,3) を直前マスと
+	# 誤認してペットが西7・北4へずれていた。
+	_prev_self_cell_for_pet = self_cell_of(_event) \
+		if not _event.is_empty() and grid_dims(_event) == dims \
+		else Vector2i(-1, -1)
+	_prev_draw_prep = _draw_prep
+	_draw_prep = build_draw_prep(event.get("cells", []), dims)
 	_mark_self(event, dims.x)
 	# 中心セルの段数の遷移を覚える (自キャラの高さ補間用)。
 	_scroll_from_h = _scroll_to_h
@@ -1423,6 +1440,13 @@ func _update_pet_trails(event: Dictionary, dims: Vector2i, scrolled: bool) -> vo
 	var cells: Array = event.get("cells", [])
 	var center := self_cell_of(event)
 	var has_pos := event.has("pos")
+	# 第166段: snap (7x7→21x15 昇格・転送・階段・ゲート) では
+	# 座標系が切り替わるので経路を捨て、ペットは足元から再開
+	# する。従来は camDelta 分岐が地形跳び検知を迂回し、旧盤面
+	# の自画面位置を直前マスとして採用していた。
+	var snapped := bool(event.get("camSnap", false))
+	if snapped:
+		_pet_clear_trails()
 	if has_pos != _pet_origin_ok and _pet_origin_ok:
 		# 座標の持ち方が切り替わったら、経路は作り直す。
 		_pet_clear_trails()
@@ -1448,6 +1472,8 @@ func _update_pet_trails(event: Dictionary, dims: Vector2i, scrolled: bool) -> vo
 		_pet_prev_self_world = self_world
 		_pet_prev_self_ok = true
 		_pet_last_cells = []
+	elif snapped:
+		_pet_last_cells = cells
 	else:
 		if event.has("camDelta"):
 			var cd2: Dictionary = event["camDelta"]
@@ -1488,7 +1514,7 @@ func _update_pet_trails(event: Dictionary, dims: Vector2i, scrolled: bool) -> vo
 			_pet_self_cell = center - shift
 			_pet_self_dir = dir_between(Vector2i.ZERO, shift)
 	# デッドゾーン: 自ペットは主人の直前マス (盤面座標) に置く。
-	if event.has("camDelta") and pets.has(self_name) and _prev_self_cell_for_pet.x >= 0:
+	if not snapped and event.has("camDelta") and pets.has(self_name) and _prev_self_cell_for_pet.x >= 0:
 		var cd3: Dictionary = event["camDelta"]
 		var delta3 := Vector2i(int(cd3.get("x", 0)), int(cd3.get("y", 0)))
 		if delta3 != Vector2i.ZERO:
@@ -1701,7 +1727,21 @@ func refresh_mapsets(p_mapset: String, defines: Dictionary) -> void:
 ## 従来側のシート表 (4枠) を取り直す。slot 0 は現在の
 ## マップセット、1〜3 は _defines に名前があればそれ、無ければ
 ## 既定シート (assets.chip(""))。v6 の定義は一切見ない。
-func _load_chip_texs() -> void:
+func _defines_key(defines: Dictionary) -> String:
+	var keys: Array = defines.keys()
+	keys.sort()
+	var parts: Array = []
+	for k in keys:
+		parts.append("%s=%s" % [str(k), str(defines[k])])
+	return ",".join(parts)
+
+
+func _load_chip_texs(force := false) -> void:
+	var key := "%d|%s|%s" % [assets.get_instance_id() if assets != null else 0,
+		mapset, _defines_key(_defines)]
+	if not force and key == _chip_texs_key:
+		return
+	_chip_texs_key = key
 	_chip_texs = [null, null, null, null]
 	_sheet_images.clear()
 	_toned_cache.clear()
@@ -1718,7 +1758,12 @@ func _load_chip_texs() -> void:
 ## マップセット、1〜15 は _defines16 の名前。定義の無い 1〜3 は
 ## 既定シート、4〜15 は null (描画は従来解決へ落とす)。
 ## 従来の define は一切見ない。
-func _load_chip_texs16() -> void:
+func _load_chip_texs16(force := false) -> void:
+	var key := "%d|%s|%s" % [assets.get_instance_id() if assets != null else 0,
+		mapset, _defines_key(_defines16)]
+	if not force and key == _chip_texs16_key:
+		return
+	_chip_texs16_key = key
 	_chip_texs16 = [null, null, null, null, null, null, null, null,
 		null, null, null, null, null, null, null, null]
 	_sheet_images.clear()
@@ -2043,8 +2088,8 @@ func reload_cached_textures() -> void:
 	_items_tex = null
 	_fx_icons_tex = null
 	_ghosts.clear()
-	_load_chip_texs()
-	_load_chip_texs16()
+	_load_chip_texs(true)
+	_load_chip_texs16(true)
 	if assets != null:
 		_items_tex = assets.items()
 		_fx_icons_tex = assets.skin_image("fx_icons")
@@ -2590,6 +2635,42 @@ static func build_water_grid_wh(cells: Array, w: int, h: int) -> Array:
 	return water
 
 
+static func build_draw_prep(cells: Array, dims: Vector2i) -> Dictionary:
+	## 描画準備を地図フレームごとに1回だけ作る (第166段)。
+	## 戻り値は {water, relief (flat bool), heights (flat int)}。
+	## relief/heights は relief_involved_wh / height_at_wh と
+	## 同じ判定を段数配列から引く形で、結果は従来と一致する。
+	var heights: Array = []
+	heights.resize(dims.x * dims.y)
+	for i in range(dims.x * dims.y):
+		heights[i] = cell_height(cells[i]) if i < cells.size() else 0
+	var relief: Array = []
+	relief.resize(dims.x * dims.y)
+	for row in range(dims.y):
+		for col in range(dims.x):
+			var h := _prep_height(heights, dims, col, row)
+			var inv := h != 0 \
+				or _prep_height(heights, dims, col, row - 1) != 0 \
+				or _prep_height(heights, dims, col, row + 1) != 0 \
+				or _prep_height(heights, dims, col - 1, row) != 0 \
+				or _prep_height(heights, dims, col + 1, row) != 0 \
+				or _prep_face(heights, dims, col - 1, row) \
+				or _prep_face(heights, dims, col + 1, row)
+			relief[row * dims.x + col] = inv
+	return {"water": build_water_grid_wh(cells, dims.x, dims.y),
+		"relief": relief, "heights": heights}
+
+
+static func _prep_height(heights: Array, dims: Vector2i, col: int, row: int) -> int:
+	var c := clampi(col, 0, dims.x - 1)
+	var r := clampi(row, 0, dims.y - 1)
+	return int(heights[r * dims.x + c])
+
+
+static func _prep_face(heights: Array, dims: Vector2i, col: int, row: int) -> bool:
+	return _prep_height(heights, dims, col, row - 1) > _prep_height(heights, dims, col, row)
+
+
 ## 余白全体を濃紺で塗り、壁紙があればタイル状に並べる。
 func _draw_wallpaper() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), WALLPAPER_BG)
@@ -2604,17 +2685,26 @@ func _draw_wallpaper() -> void:
 		y += WALLPAPER_TILE.y
 
 
-func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Variant) -> void:
+func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Variant,
+		prep: Dictionary = {}) -> void:
 	## 1行分のセル (ベースチップ・水縁・看板・アイテム) を描く。
 	## 滑らかスクロールの「前の地図」パスと共用する (第64段)。
 	var half := CHIP_SIZE / 2
 	# 起伏の対象セル (この行)。高さの無い地図では全て false で、
-	# 以下の分岐は全て従来どおりになる。
+	# 以下の分岐は全て従来どおりになる。第166段: prep があれば
+	# 地図フレーム単位キャッシュから引く。
 	var relief: Array = []
 	var rheights: Array = []
-	for col in range(dims.x):
-		relief.append(relief_involved_wh(cells, dims.x, dims.y, col, row))
-		rheights.append(height_at_wh(cells, dims.x, dims.y, col, row))
+	if prep.has("relief") and (prep["relief"] as Array).size() == dims.x * dims.y:
+		var flat_r: Array = prep["relief"]
+		var flat_h: Array = prep["heights"]
+		for col in range(dims.x):
+			relief.append(flat_r[row * dims.x + col])
+			rheights.append(flat_h[row * dims.x + col])
+	else:
+		for col in range(dims.x):
+			relief.append(relief_involved_wh(cells, dims.x, dims.y, col, row))
+			rheights.append(height_at_wh(cells, dims.x, dims.y, col, row))
 	# 1. ベースチップ
 	for col in range(dims.x):
 		var idx := row * dims.x + col
@@ -2734,21 +2824,25 @@ func _draw() -> void:
 	# 隙間からは後ろの壁紙が見える(黒く塗ると帯になって目立つ)。
 	var water: Variant = null
 	if _any_sheet():
-		water = build_water_grid_wh(cells, dims.x, dims.y)
+		water = _draw_prep.get("water", null)
+		if water == null:
+			water = build_water_grid_wh(cells, dims.x, dims.y)
 	var half := CHIP_SIZE / 2
 
 	if scrolling:
 		# 前の地図を後ろに敷く (端のはみ出し側を覆う)。
 		var pwater: Variant = null
 		if _any_sheet():
-			pwater = build_water_grid_wh(_prev_cells, dims.x, dims.y)
+			pwater = _prev_draw_prep.get("water", null)
+			if pwater == null:
+				pwater = build_water_grid_wh(_prev_cells, dims.x, dims.y)
 		draw_set_transform(Vector2(ox, oy) + so - _scroll_from * float(CHIP_SIZE) * z, 0.0, Vector2.ONE)
 		for prow in range(dims.y):
-			_draw_cell_row(_prev_cells, dims, z, prow, pwater)
+			_draw_cell_row(_prev_cells, dims, z, prow, pwater, _prev_draw_prep)
 		draw_set_transform(Vector2(ox + so.x, oy + so.y), 0.0, Vector2.ONE)
 
 	for row in range(dims.y):
-		_draw_cell_row(cells, dims, z, row, water)
+		_draw_cell_row(cells, dims, z, row, water, _draw_prep)
 		# 4a. ペット (この行)。キャラ本体より先に描き、同じ
 		# マスでは主人が手前に来るようにする。
 		_draw_pets_row(chars, cells, dims, z, row)

@@ -394,6 +394,8 @@ class Tracker:
 	var anchored := false
 	var _key := ""
 	var _prev_cells: Dictionary = {}
+	var _prev_self_cell := Vector2i(-1, -1)
+	var _prev_dims := Vector2i.ZERO
 	var _hint := Vector2i(999, 999)
 	var _hint_at := -100000
 	var _frames := 0
@@ -415,6 +417,8 @@ class Tracker:
 		anchored = false
 		_key = ""
 		_prev_cells = {}
+		_prev_self_cell = Vector2i(-1, -1)
+		_prev_dims = Vector2i.ZERO
 
 	func save_now() -> void:
 		if record != null and record.dirty:
@@ -435,6 +439,8 @@ class Tracker:
 			segment = null
 			anchored = false
 			_prev_cells = {}
+			_prev_self_cell = Vector2i(-1, -1)
+			_prev_dims = Vector2i.ZERO
 		elif not name.is_empty():
 			record.name = name
 		_frames += 1
@@ -449,7 +455,21 @@ class Tracker:
 			var pos: Vector2i = frame["pos"]
 			placed = _place_absolute(cells, pos)
 		elif anchored and not _prev_cells.is_empty():
-			var shift: Variant = PhiAutomap.find_shift(_prev_cells, cells, hint)
+			# 新マップ (第166段): サーバがカメラ移動量と自画面位置を
+			# 明示する時は、実移動 = カメラ移動 + 自画面位置の変化で
+			# 一意に決まる。49通りの重なり照合を省く。snap (昇格・
+			# 転送・階段) と盤面寸法の変化では前画面位置が別座標系
+			# なので使わず、照合へ落とす。
+			var exact: Variant = null
+			if frame.has("cam_delta") and not bool(frame.get("cam_snap", false)) \
+					and _prev_self_cell.x >= 0 \
+					and (frame.get("dims", Vector2i.ZERO) as Vector2i) == _prev_dims:
+				var cand: Vector2i = (frame["cam_delta"] as Vector2i) \
+					+ (frame["self_cell"] as Vector2i) - _prev_self_cell
+				if absi(cand.x) <= SHIFT_RANGE and absi(cand.y) <= SHIFT_RANGE:
+					exact = cand
+			var shift: Variant = exact if exact != null \
+				else PhiAutomap.find_shift(_prev_cells, cells, hint)
 			if shift != null:
 				self_pos += shift
 				placed = true
@@ -463,6 +483,8 @@ class Tracker:
 			anchored = true
 			placed = true
 		_prev_cells = cells
+		_prev_self_cell = frame.get("self_cell", Vector2i(-1, -1))
+		_prev_dims = frame.get("dims", Vector2i.ZERO)
 		_record_frame(cells, frame.get("edges", {}))
 		if _frames % MERGE_CHECK_EVERY == 0:
 			_try_merge(cells)
@@ -634,7 +656,12 @@ static func normalize_frame(event: Dictionary) -> Dictionary:
 					else:
 						epacked = (epacked & 0x00FF) | (code << 8)
 					edges[owner] = epacked
-	var out := {"cells": cells, "dir": dir_num, "edges": edges}
+	var out := {"cells": cells, "dir": dir_num, "edges": edges,
+		"self_cell": self_cell, "dims": dims}
+	if event.has("camDelta"):
+		var cd: Dictionary = event["camDelta"]
+		out["cam_delta"] = Vector2i(int(cd.get("x", 0)), int(cd.get("y", 0)))
+		out["cam_snap"] = bool(event.get("camSnap", false))
 	if event.has("pos"):
 		var p: Dictionary = event["pos"]
 		out["pos"] = Vector2i(int(p.get("x", 0)), int(p.get("y", 0)))
@@ -650,32 +677,47 @@ static func flip_edge_oneway(code: int) -> int:
 	return code
 
 
+static func _shift_score(prev_cells: Dictionary, cells: Dictionary,
+		shift: Vector2i) -> Array:
+	## shift での [一致数, 比較可能数]。
+	var matches := 0
+	var comparable := 0
+	for off_v in cells.keys():
+		var off: Vector2i = off_v
+		var prev: Variant = prev_cells.get(off + shift, -1)
+		if int(prev) < 0:
+			continue
+		comparable += 1
+		if (int(prev) & 0xFF) == (int(cells[off]) & 0xFF):
+			matches += 1
+	return [matches, comparable]
+
+
 static func find_shift(prev_cells: Dictionary, cells: Dictionary, hint: Vector2i) -> Variant:
 	## 前フレームから自分がどれだけ動いたかを重なり照合で決める。
 	## 決まらなければ null (転送・階段など)。
+	# 移動コマンドの方向が分かっていて、その方向でも十分に
+	# 一致するならそれを採る (一面同じ地形の取り違え防止)。
+	# 第166段: この判定は従来も全走査の結果によらず hint を
+	# 返していたので、hint だけ先に採点して即決する (挙動同一で
+	# 49通り走査を1通りにする)。比較可能数が閾値未満の時は
+	# 従来どおり全走査へ落とす。
+	if hint != Vector2i(999, 999):
+		var hs := _shift_score(prev_cells, cells, hint)
+		if int(hs[1]) >= mini(20, cells.size() / 2) and int(hs[1]) > 0 \
+				and float(hs[0]) >= float(hs[1]) * CONTINUITY_RATIO:
+			return hint
 	var best: Variant = null
 	var best_matches := -1
 	var best_comparable := 0
-	var hint_matches := -1
-	var hint_comparable := 0
 	for sy in range(-SHIFT_RANGE, SHIFT_RANGE + 1):
 		for sx in range(-SHIFT_RANGE, SHIFT_RANGE + 1):
 			var shift := Vector2i(sx, sy)
-			var matches := 0
-			var comparable := 0
-			for off_v in cells.keys():
-				var off: Vector2i = off_v
-				var prev: Variant = prev_cells.get(off + shift, -1)
-				if int(prev) < 0:
-					continue
-				comparable += 1
-				if (int(prev) & 0xFF) == (int(cells[off]) & 0xFF):
-					matches += 1
+			var sc := _shift_score(prev_cells, cells, shift)
+			var matches := int(sc[0])
+			var comparable := int(sc[1])
 			if comparable < mini(20, cells.size() / 2):
 				continue
-			if shift == hint:
-				hint_matches = matches
-				hint_comparable = comparable
 			# 一致数が同じなら小さい移動を優先する。
 			var better := matches > best_matches
 			if matches == best_matches and best != null:
@@ -685,11 +727,6 @@ static func find_shift(prev_cells: Dictionary, cells: Dictionary, hint: Vector2i
 				best = shift
 				best_matches = matches
 				best_comparable = comparable
-	# 移動コマンドの方向が分かっていて、その方向でも十分に
-	# 一致するならそれを採る (一面同じ地形の取り違え防止)。
-	if hint != Vector2i(999, 999) and hint_comparable > 0 \
-			and float(hint_matches) >= float(hint_comparable) * CONTINUITY_RATIO:
-		return hint
 	if best == null or best_comparable == 0:
 		return null
 	if float(best_matches) < float(best_comparable) * CONTINUITY_RATIO:
