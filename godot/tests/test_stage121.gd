@@ -109,10 +109,11 @@ func _test_master_magic() -> void:
 	var file_by_caption := {}
 	for item in file_menu.get("items", []):
 		file_by_caption[str(item.get("caption", ""))] = item
-	for load_name in ["Load jb", "Load pt"]:
+	for load_name in ["Load jb", "Load pt", "Load class"]:
 		_check(file_by_caption.has(load_name), "mm has " + load_name + " item")
 		var load_item: Dictionary = file_by_caption.get(load_name, {})
-		var ext: String = str(load_name).trim_prefix("Load ")
+		# Load class の読み込み先は phi.class でなく phi.cls。
+		var ext: String = "cls" if load_name == "Load class" else str(load_name).trim_prefix("Load ")
 		_check_eq(str(load_item.get("hint", "")), "phi." + ext + " を読み込む", load_name + " hint")
 		var load_steps: Array = load_item.get("steps", [])
 		_check_eq(load_steps.size(), 2, load_name + " 2 steps")
