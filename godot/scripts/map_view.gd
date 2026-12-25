@@ -438,7 +438,10 @@ var map_style := "solid"
 
 
 func set_map_style(p_style: String) -> void:
-	map_style = p_style
+	if map_style != p_style:
+		map_style = p_style
+		# 様式が変わると盤面の対応が切れるのでフェードは捨てる。
+		_clear_dark_fades()
 ## オートマッピング (第150段)。右上に縮小マップを出すかと、
 ## 今いる区画・自位置・向き。記録そのものは PhiAutomap が持つ。
 var automap_enabled := true
@@ -624,6 +627,236 @@ const MIN_SCROLL_DURATION := 0.03
 var _scroll_duration := SCROLL_DURATION
 ## 直近のスクロール開始時刻 (秒、_now() 基準)。-1 はまだ無い。
 var _last_scroll_start := -1.0
+## 視界外セル (チップ '?' = 0x3F、黒) のフェード (第173段)。
+## 見えていたセルが '?' になったら前の絵から黒へ、'?' だった
+## セルが見えるようになったら黒から新しい絵へ、約0.20秒で
+## smoothstep フェードする。盤面の外周を覆う壁紙マスクは
+## 従来どおり硬いまま (フェードしない。第172段の外周
+## フェードは対象を取り違えていたため戻した)。
+## 状態は現在の盤面セル位置 (Vector2i) → {dark, target,
+## prev_cell}。dark は黒の濃度 0..1、target は向かう先
+## (1='?' で黒化中、0=出現中)。歩行で盤面がずれる時は
+## 同じ世界セルを追ってキーをずらし、途中反転したら現在の
+## dark から逆向きに続ける。盤面サイズ変更・転送・接続
+## 切断・回転様式の向き変更では状態を捨てて即時表示する。
+const DARK_CHIP := 0x3F  # '?'
+const DARK_FADE_DURATION := 0.20
+var _dark_fades: Dictionary = {}
+
+
+static func dark_fade_alpha(dark: float) -> float:
+	## 黒の濃度 dark (0..1) を smoothstep で滑らかにした
+	## 黒重ねの不透明度。両端で速度が落ちる。
+	var x := clampf(dark, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
+
+
+static func dark_fade_step(dark: float, target: float, delta: float) -> float:
+	## dark を target へ DARK_FADE_DURATION 秒で進める。
+	## 反転時は現在の dark からそのまま逆向きに進む。
+	var step := maxf(delta, 0.0) / DARK_FADE_DURATION
+	if target > dark:
+		return minf(target, dark + step)
+	return maxf(target, dark - step)
+
+
+func _clear_dark_fades() -> void:
+	_dark_fades.clear()
+
+
+func _advance_dark_fades(delta: float) -> bool:
+	## 全セルのフェードを進める。進んだら true。目標に
+	## 着いたセルは状態を捨てる (以後は通常表示)。
+	if _dark_fades.is_empty():
+		return false
+	for key in _dark_fades.keys():
+		var entry: Dictionary = _dark_fades[key]
+		var dark := dark_fade_step(float(entry.get("dark", 0.0)),
+			float(entry.get("target", 0.0)), delta)
+		if is_equal_approx(dark, float(entry.get("target", 0.0))):
+			_dark_fades.erase(key)
+		else:
+			entry["dark"] = dark
+			_dark_fades[key] = entry
+	return true
+
+
+static func _world_to_screen_shift(move: Vector2i, style: String, dir_num: int) -> Vector2i:
+	## 世界座標の移動量を盤面上のずれへ直す。北固定 (solid)
+	## ではそのまま。回転 (turn) では向き dir_num (N=0,E=2,
+	## S=4,W=6) の分だけ盤面が回っている。
+	if style != "turn":
+		return move
+	match dir_num & 6:
+		2:  # 東向き: 画面上=東、画面右=南
+			return Vector2i(move.y, -move.x)
+		4:  # 南向き
+			return Vector2i(-move.x, -move.y)
+		6:  # 西向き: 画面上=西、画面右=北
+			return Vector2i(-move.y, move.x)
+	return move
+
+
+static func _dark_alignment_score(old_cells: Array, new_cells: Array,
+		dims: Vector2i, shift: Vector2i) -> Array:
+	## ずれ shift で重ねた時の [食い違い数, 比較できた数]。
+	## どちらかが '?' のセルは視界の出入りそのものなので
+	## 比較から外す (それ以外の地形が合うかで整列を見る)。
+	var bad := 0
+	var comparable := 0
+	for y in range(dims.y):
+		for x in range(dims.x):
+			var ox := x + shift.x
+			var oy := y + shift.y
+			if ox < 0 or oy < 0 or ox >= dims.x or oy >= dims.y:
+				continue
+			var nc := int(new_cells[y * dims.x + x].get("chip", 0))
+			var oc := int(old_cells[oy * dims.x + ox].get("chip", 0))
+			if nc == DARK_CHIP or oc == DARK_CHIP:
+				continue
+			comparable += 1
+			if nc != oc:
+				bad += 1
+	return [bad, comparable]
+
+
+func _update_dark_fades(new_event: Dictionary, pending_move: Vector2i,
+		pending_fresh: bool) -> void:
+	## 新しい地図を受けて視界外セルのフェード状態を更新する
+	## (第173段)。_event がまだ前の地図のうちに呼ぶこと。
+	## 整列のずれ shift は「新しい盤面の (x,y) = 前の盤面の
+	## (x+shift.x, y+shift.y) と同じ世界セル」を表す。
+	var old_event := _event
+	if old_event.is_empty() or not _session_live:
+		_clear_dark_fades()
+		return
+	var dims := grid_dims(new_event)
+	if dims != grid_dims(old_event) or bool(new_event.get("camSnap", false)):
+		_clear_dark_fades()
+		return
+	var old_cells: Array = old_event.get("cells", [])
+	var new_cells: Array = new_event.get("cells", [])
+	if old_cells.size() != dims.x * dims.y \
+			or new_cells.size() != dims.x * dims.y:
+		_clear_dark_fades()
+		return
+	var style := str(new_event.get("style", map_style))
+	var old_style := str(old_event.get("style", map_style))
+	if style != old_style:
+		_clear_dark_fades()
+		return
+	# 回転様式で向きが変わったら盤面全体が回るので追わない。
+	if style == "turn" and int(new_event.get("dir", 0)) != int(old_event.get("dir", 0)):
+		_clear_dark_fades()
+		return
+	var shift := Vector2i.ZERO
+	var decided := false
+	var hint_trusted := false  # pos / camDelta 由来か
+	if new_event.has("camDelta"):
+		# 新マップ (21x15): カメラ移動量がそのまま盤面のずれ。
+		# デッドゾーン内では 0 で、世界セルは画面位置を保つ。
+		var cd: Dictionary = new_event["camDelta"]
+		shift = Vector2i(int(cd.get("x", 0)), int(cd.get("y", 0)))
+		decided = true
+		hint_trusted = true
+	elif old_event.has("pos") and new_event.has("pos"):
+		var op: Dictionary = old_event["pos"]
+		var np: Dictionary = new_event["pos"]
+		var move := Vector2i(int(np.get("x", 0)) - int(op.get("x", 0)),
+			int(np.get("y", 0)) - int(op.get("y", 0)))
+		if absi(move.x) + absi(move.y) > 1:
+			_clear_dark_fades()  # 転送などの大跳び
+			return
+		shift = _world_to_screen_shift(move, style,
+			int(new_event.get("dir", 0)))
+		decided = true
+		hint_trusted = true
+	elif pending_fresh and pending_move != Vector2i(999, 999):
+		# 絶対座標が無い時は自分が出した移動コマンドで決める。
+		# ZERO は回転など位置の変わらないフレーム。
+		shift = _world_to_screen_shift(pending_move, style,
+			int(new_event.get("dir", 0)))
+		decided = true
+	elif _scroll_t == 0.0 and not _prev_cells.is_empty():
+		shift = Vector2i(_scroll_from)
+		decided = true
+	if absi(shift.x) + absi(shift.y) > 1:
+		_clear_dark_fades()
+		return
+	if decided and not hint_trusted and shift != Vector2i.ZERO:
+		# 移動コマンドだけが手がかりで地形が全く同じなら、
+		# 壁にぶつかって動いていない。ずらして比べると
+		# '?' の境界で誤発火するので、そのまま続ける。
+		var identical := true
+		for i in range(dims.x * dims.y):
+			if int(new_cells[i].get("chip", 0)) != int(old_cells[i].get("chip", 0)):
+				identical = false
+				break
+		if identical:
+			return
+	if decided:
+		# 整列が本物か、地形の重なりで確かめる。転送先が
+		# たまたま隣の座標でも、地形が合わなければ捨てる。
+		var score := _dark_alignment_score(old_cells, new_cells, dims, shift)
+		if int(score[1]) >= 8 and int(score[0]) > maxi(8, int(score[1]) * 35 / 100):
+			_clear_dark_fades()
+			return
+	else:
+		# 手がかりが無い時は重なりが一番合うずれを探す。
+		# どれも合わなければ転送などとみなして捨てる。
+		var best_shift := Vector2i.ZERO
+		var best_bad := -1
+		var best_comparable := 0
+		for cand in [Vector2i.ZERO, Vector2i(0, -1), Vector2i(0, 1),
+				Vector2i(-1, 0), Vector2i(1, 0)]:
+			var score := _dark_alignment_score(old_cells, new_cells, dims, cand)
+			if best_bad < 0 or int(score[0]) < best_bad:
+				best_bad = int(score[0])
+				best_comparable = int(score[1])
+				best_shift = cand
+		if best_comparable < 8 or best_bad > maxi(8, best_comparable * 35 / 100):
+			_clear_dark_fades()
+			return
+		shift = best_shift
+	# 前の状態を同じ世界セルの新しい画面位置へ移す。
+	var carried: Dictionary = {}
+	for key_v in _dark_fades.keys():
+		var key: Vector2i = key_v
+		var moved := key - shift
+		if 0 <= moved.x and moved.x < dims.x and 0 <= moved.y and moved.y < dims.y:
+			carried[moved] = _dark_fades[key]
+	var next: Dictionary = {}
+	for y in range(dims.y):
+		for x in range(dims.x):
+			var ox := x + shift.x
+			var oy := y + shift.y
+			if ox < 0 or oy < 0 or ox >= dims.x or oy >= dims.y:
+				continue  # 盤面へ入ってきた端のセルは即時表示
+			var new_chip := int(new_cells[y * dims.x + x].get("chip", 0))
+			var old_cell: Dictionary = old_cells[oy * dims.x + ox]
+			var old_chip := int(old_cell.get("chip", 0))
+			var pos := Vector2i(x, y)
+			var entry: Dictionary = carried.get(pos, {})
+			if new_chip == DARK_CHIP and old_chip != DARK_CHIP:
+				# 見えていた → 黒。途中まで出現中だったら
+				# 現在の濃度から逆向きに続ける。
+				var dark := float(entry.get("dark", 0.0)) \
+					if not entry.is_empty() else 0.0
+				if dark < 1.0:
+					next[pos] = {"dark": dark, "target": 1.0,
+						"prev_cell": old_cell.duplicate()}
+			elif new_chip != DARK_CHIP and old_chip == DARK_CHIP:
+				# 黒 → 見える。途中まで黒化中だったら現在の
+				# 濃度から逆向きに続ける。
+				var dark := float(entry.get("dark", 1.0)) \
+					if not entry.is_empty() else 1.0
+				if dark > 0.0:
+					next[pos] = {"dark": dark, "target": 0.0,
+						"prev_cell": {}}
+			elif not entry.is_empty():
+				# 状態は変わっていないがフェード途中なら続ける。
+				next[pos] = entry
+	_dark_fades = next
 
 
 static func scroll_duration_for_interval(interval_sec: float) -> float:
@@ -643,6 +876,9 @@ func set_session_live(v: bool) -> void:
 	if _session_live == v:
 		return
 	_session_live = v
+	# 接続・切断では視界外セルのフェード状態を捨てて即時
+	# 表示に戻す (第173段)。
+	_clear_dark_fades()
 	queue_redraw()
 
 
@@ -1252,7 +1488,13 @@ func set_job_info(p_info: Dictionary) -> void:
 
 
 func set_map(event: Dictionary, p_assets: GameAssets, p_mapset: String, defines: Dictionary = {}) -> void:
+	# 視界外セル ('?') のフェード更新には、_detect_scroll が
+	# 消費する前の移動コマンドの印が要る (第173段)。
+	var pending_move := _pending_move
+	var pending_fresh := _pending_move != Vector2i(999, 999) \
+		and Time.get_ticks_msec() - _pending_move_at <= 2000
 	_detect_scroll(event)
+	_update_dark_fades(event, pending_move, pending_fresh)
 	var scrolled := _scroll_t == 0.0 and not _prev_cells.is_empty()
 	var dims := grid_dims(event)
 	var center := self_cell_of(event)
@@ -2807,10 +3049,43 @@ func _draw_wallpaper() -> void:
 		y += WALLPAPER_TILE.y
 
 
+func _dark_prev_cell(col: int, row: int) -> Dictionary:
+	## 黒化フェード中 (見える→'?') のセルなら、前の絵の
+	## セルを返す。それ以外は空 (第173段)。
+	var entry: Dictionary = _dark_fades.get(Vector2i(col, row), {})
+	if entry.is_empty() or float(entry.get("target", 0.0)) < 1.0:
+		return {}
+	var prev: Dictionary = entry.get("prev_cell", {})
+	return prev
+
+
+func _draw_dark_fade_row(dims: Vector2i, z: float, row: int) -> void:
+	## この行の視界外セルフェードの黒重ねを描く (第173段)。
+	## 黒化中は前の絵の上に、出現中は新しい絵の上に、濃度
+	## dark の smoothstep 分だけ黒を重ねる。チップの張り出し
+	## (上16px) まで含めた 32x48 が '?' チップの footprint
+	## なので、黒も同じ範囲に重ねる。キャラ・ペットより前に
+	## 描くので、人物は黒に沈まない。
+	if _dark_fades.is_empty():
+		return
+	for col in range(dims.x):
+		var entry: Dictionary = _dark_fades.get(Vector2i(col, row), {})
+		if entry.is_empty():
+			continue
+		var alpha := dark_fade_alpha(float(entry.get("dark", 0.0)))
+		if alpha <= 0.003:
+			continue
+		draw_rect(Rect2(col * CHIP_SIZE * z,
+			(row * CHIP_SIZE + MAP_TOP - (CHIP_HEIGHT - CHIP_SIZE)) * z,
+			CHIP_SIZE * z, CHIP_HEIGHT * z), Color(0, 0, 0, alpha))
+
+
 func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Variant,
-		prep: Dictionary = {}) -> void:
+		prep: Dictionary = {}, dark_fade := false) -> void:
 	## 1行分のセル (ベースチップ・水縁・看板・アイテム) を描く。
 	## 滑らかスクロールの「前の地図」パスと共用する (第64段)。
+	## dark_fade の時は黒化中のセルを前の絵で描く (第173段。
+	## 黒重ねは _draw_dark_fade_row が行の後に描く)。
 	var half := CHIP_SIZE / 2
 	# 起伏の対象セル (この行)。高さの無い地図では全て false で、
 	# 以下の分岐は全て従来どおりになる。第166段: prep があれば
@@ -2832,12 +3107,13 @@ func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Var
 		var idx := row * dims.x + col
 		if idx >= cells.size():
 			continue
-		var cell: Dictionary = cells[idx]
+		var prev_cell: Dictionary = _dark_prev_cell(col, row) if dark_fade else {}
+		var cell: Dictionary = prev_cell if not prev_cell.is_empty() else cells[idx]
 		var sheet := _sheet_for(cell)
 		if sheet == null:
 			_fallback_cell(cell, col, row, z)
 			continue
-		if relief[col]:
+		if relief[col] and prev_cell.is_empty():
 			var rtex: Variant = relief_cell_texture_wh(cells, dims.x, dims.y, col, row)
 			if rtex != null:
 				_draw_cell_image(rtex, col, row, z)
@@ -2881,12 +3157,13 @@ func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Var
 		var idx := row * dims.x + col
 		if idx >= cells.size():
 			continue
-		var cell: Dictionary = cells[idx]
+		var prev_cell: Dictionary = _dark_prev_cell(col, row) if dark_fade else {}
+		var cell: Dictionary = prev_cell if not prev_cell.is_empty() else cells[idx]
 		if (int(cell.get("attr", 0)) & 0x08) == 0:
 			continue
 		var sheet := _sheet_for(cell)
 		if sheet != null:
-			if relief[col]:
+			if relief[col] and prev_cell.is_empty():
 				var btex := _toned_chip_texture(sheet,
 					_board_chip_index(int(cell.get("chip", 0))), int(rheights[col]))
 				_draw_cell_image(btex, col, row, z, -RELIEF_STEP * int(rheights[col]))
@@ -2897,11 +3174,12 @@ func _draw_cell_row(cells: Array, dims: Vector2i, z: float, row: int, water: Var
 		var idx := row * dims.x + col
 		if idx >= cells.size():
 			continue
-		var cell: Dictionary = cells[idx]
+		var prev_cell: Dictionary = _dark_prev_cell(col, row) if dark_fade else {}
+		var cell: Dictionary = prev_cell if not prev_cell.is_empty() else cells[idx]
 		if (int(cell.get("attr", 0)) & 0x70) == 0:
 			continue
 		_draw_item(cell, col, row, z,
-			-RELIEF_STEP * int(rheights[col]) if relief[col] else 0)
+			-RELIEF_STEP * int(rheights[col]) if relief[col] and prev_cell.is_empty() else 0)
 	# 4. 境界通行 (崖面ストリップ・柵)。キャラより前に描く。
 	_draw_edges_row(cells, dims, z, row)
 
@@ -2964,7 +3242,10 @@ func _draw() -> void:
 		draw_set_transform(Vector2(ox + so.x, oy + so.y), 0.0, Vector2.ONE)
 
 	for row in range(dims.y):
-		_draw_cell_row(cells, dims, z, row, water, _draw_prep)
+		_draw_cell_row(cells, dims, z, row, water, _draw_prep, true)
+		# 4.0 視界外セル ('?') フェードの黒重ね (第173段)。
+		# ペット・キャラより前に描く。
+		_draw_dark_fade_row(dims, z, row)
 		# 4a. ペット (この行)。キャラ本体より先に描き、同じ
 		# マスでは主人が手前に来るようにする。
 		_draw_pets_row(chars, cells, dims, z, row)
@@ -3071,27 +3352,37 @@ func _outside_strips(rect: Rect2, bounds: Vector2) -> Array:
 
 func _mask_outside_grid(rect: Rect2) -> void:
 	## 地図の四角の外側を壁紙で塗り直す (位相は _draw_wallpaper
-	## と同じく原点から敷く)。
+	## と同じく原点から敷く)。外周はフェードさせず硬いまま
+	## (第173段で第172段のフェザーを戻した)。スクロール中に
+	## はみ出したセル・キャラを覆うためだけに使う。
 	for strip_v in _outside_strips(rect, size):
-		var strip: Rect2 = strip_v
-		draw_rect(strip, WALLPAPER_BG)
-		if _wallpaper == null:
-			continue
-		var tex_size := Vector2(_wallpaper.get_size())
-		var tx := floorf(strip.position.x / WALLPAPER_TILE.x) * WALLPAPER_TILE.x
-		while tx < strip.end.x:
-			var ty := floorf(strip.position.y / WALLPAPER_TILE.y) * WALLPAPER_TILE.y
-			while ty < strip.end.y:
-				var tile := Rect2(tx, ty, WALLPAPER_TILE.x, WALLPAPER_TILE.y)
-				var inter := tile.intersection(strip)
-				if inter.size.x > 0 and inter.size.y > 0:
-					var src := Rect2(
-						(inter.position - tile.position) / WALLPAPER_TILE * tex_size,
-						inter.size / WALLPAPER_TILE * tex_size)
-					draw_texture_rect_region(_wallpaper, inter, src, WALLPAPER_MODULATE)
-				ty += WALLPAPER_TILE.y
-			tx += WALLPAPER_TILE.x
+		_draw_wallpaper_strip(strip_v, 1.0)
 
+
+func _draw_wallpaper_strip(strip: Rect2, alpha: float) -> void:
+	if strip.size.x <= 0.0 or strip.size.y <= 0.0 or alpha <= 0.003:
+		return
+	var bg := WALLPAPER_BG
+	bg.a = alpha
+	draw_rect(strip, bg)
+	if _wallpaper == null:
+		return
+	var mod := WALLPAPER_MODULATE
+	mod.a = alpha
+	var tex_size := Vector2(_wallpaper.get_size())
+	var tx := floorf(strip.position.x / WALLPAPER_TILE.x) * WALLPAPER_TILE.x
+	while tx < strip.end.x:
+		var ty := floorf(strip.position.y / WALLPAPER_TILE.y) * WALLPAPER_TILE.y
+		while ty < strip.end.y:
+			var tile := Rect2(tx, ty, WALLPAPER_TILE.x, WALLPAPER_TILE.y)
+			var inter := tile.intersection(strip)
+			if inter.size.x > 0 and inter.size.y > 0:
+				var src := Rect2(
+					(inter.position - tile.position) / WALLPAPER_TILE * tex_size,
+					inter.size / WALLPAPER_TILE * tex_size)
+				draw_texture_rect_region(_wallpaper, inter, src, mod)
+			ty += WALLPAPER_TILE.y
+		tx += WALLPAPER_TILE.x
 
 func _draw_chip(tex: Texture2D, index: int, col: int, row: int, z: float) -> void:
 	var rect := chip_src_rect(index)
@@ -3814,6 +4105,8 @@ func needs_animation() -> bool:
 	## なので、落としている間に状態が壊れることはない。
 	if _scroll_t < 1.0 or _now() <= _grow_drive_until:
 		return true
+	if not _dark_fades.is_empty():
+		return true
 	if not _pet_hop_at.is_empty() and _pet_hop_active():
 		return true
 	return not (_floats.is_empty() and _flashes.is_empty() and _swings.is_empty() and _slashes.is_empty() and _bolts.is_empty() and _impacts.is_empty() and _casts.is_empty() and _ghosts.is_empty() and _bubbles.is_empty() and _disp_magics.is_empty() and _v6_casts.is_empty() and not _shake_active and not _fx_any_active())
@@ -3826,6 +4119,7 @@ func _process(_delta: float) -> void:
 	# 進めておけば、戻った時に古い絵は残らない。
 	if not is_visible_in_tree():
 		_scroll_t = 1.0
+		_clear_dark_fades()
 		if needs_animation():
 			_expire_effects()
 		return
@@ -3849,6 +4143,11 @@ func _process(_delta: float) -> void:
 	# 間隔に適応した _scroll_duration を使う (第128段)。
 	if _scroll_t < 1.0:
 		_scroll_t = minf(1.0, _scroll_t + _delta / _scroll_duration)
+		queue_redraw()
+	# 視界外セル ('?') のフェードを進める (第173段)。
+	# 約0.20秒で黒化/出現し、終われば状態を捨てるので
+	# 静止時の描画軽量化には影響しない。
+	if _advance_dark_fades(_delta):
 		queue_redraw()
 	# ペットのホップが進行中なら、それが収まるまで描き直す。
 	if not _pet_hop_at.is_empty() and not _event.is_empty() \
