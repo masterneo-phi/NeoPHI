@@ -121,9 +121,10 @@ func _run() -> void:
 	check(input_float.size.x > 0.0 and input_float.size.y > 0.0, "s101 input float placed")
 	check(log_float.position.x > _tab.map_view.size.x * 0.5, "s101 log float defaults right")
 	check(input_float.position.y > _tab.map_view.size.y * 0.5, "s101 input float defaults bottom")
-	# (5) 窓の見た目: 黒透過、角丸、枠色 (ログ=金、入力=赤)。
+	# (5) 窓の見た目: D 案の地 #171b23・不透明度85% (第174段。
+	# 旧期待値は黒62%だった)、角丸、枠色 (ログ=金、入力=赤)。
 	var lbox := log_float.get_theme_stylebox("panel") as StyleBoxFlat
-	check(lbox != null and absf(lbox.bg_color.a - 0.62) < 0.01 and lbox.bg_color.r < 0.05, "s101 log float translucent black")
+	check(lbox != null and absf(lbox.bg_color.a - 0.85) < 0.01 and lbox.bg_color.to_html(false) == "171b23", "s101 log float D-plan ground 85%")
 	check_eq(lbox.border_color, PhiCharacter.FLOAT_LOG_BORDER, "s101 log frame gold")
 	check(lbox.corner_radius_top_left >= 8, "s101 log frame rounded")
 	var ibox := input_float.get_theme_stylebox("panel") as StyleBoxFlat

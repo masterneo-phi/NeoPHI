@@ -1659,11 +1659,14 @@ func _on_toolbar_grip_gui_input(event: InputEvent) -> void:
 
 # -- フロート窓 (第101段、0.5.0 の新スタイル) --------------------------------
 
-static func _float_box(border: Color) -> StyleBoxFlat:
-	## フロート窓の地。黒の透過に、角丸と色付きの外枠。
-	## 内側の余白は題名帯と中身側で持つので、ここは 0。
+static func _float_box(border: Color, opacity_percent: int = PhiConfig.DEFAULT_LOG_WINDOW_OPACITY) -> StyleBoxFlat:
+	## フロート窓の地。D 案の #171b23 に設定の不透明度を掛け、
+	## 角丸と色付きの外枠を付ける。内側の余白は題名帯と
+	## 中身側で持つので、ここは 0。
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0, 0, 0, 0.62)
+	var bg := Color.html(PhiTags.DARK_LOG_BG)
+	bg.a = clampf(float(opacity_percent) / 100.0, 0.0, 1.0)
+	box.bg_color = bg
 	box.border_color = border
 	box.set_border_width_all(3)
 	box.set_corner_radius_all(10)
@@ -1694,7 +1697,7 @@ func _make_float_panel(border: Color, tint: Color, title: String) -> Array:
 	## 帯の右端のボタンから、その窓の文字サイズ変更ミニ窓を開く
 	## (第104段。設定を増やしすぎないための置き場所)。
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _float_box(border))
+	panel.add_theme_stylebox_override("panel", _float_box(border, _config.log_window_opacity if _config != null else PhiConfig.DEFAULT_LOG_WINDOW_OPACITY))
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.visible = false
 	var vbox := VBoxContainer.new()
@@ -1770,7 +1773,23 @@ func _build_float_panels() -> void:
 	_input_float_band.gui_input.connect(_on_float_band_gui_input.bind(_input_float))
 	_log_float.resized.connect(_on_float_resized)
 	_input_float.resized.connect(_on_float_resized)
+	apply_log_window_opacity()
 	map_view.resized.connect(_on_map_resized_floats)
+
+
+func apply_log_window_opacity() -> void:
+	## 設定の不透明度をログ／チャット両窓の地へ即時反映する。
+	## 起動時・設定変更時・設定再読み込み時・スタイル切替時に呼ぶ。
+	var opacity := _config.log_window_opacity if _config != null else PhiConfig.DEFAULT_LOG_WINDOW_OPACITY
+	for panel in [_log_float, _input_float]:
+		if panel == null:
+			continue
+		var box := panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if box == null:
+			continue
+		var bg := Color.html(PhiTags.DARK_LOG_BG)
+		bg.a = clampf(float(clampi(opacity, PhiConfig.MIN_LOG_WINDOW_OPACITY, PhiConfig.MAX_LOG_WINDOW_OPACITY)) / 100.0, 0.0, 1.0)
+		box.bg_color = bg
 
 
 func apply_map_align() -> void:
@@ -1789,6 +1808,7 @@ func apply_ui_style() -> void:
 	var want_float := _config.ui_style == "new"
 	if want_float == _float_mode:
 		if want_float:
+			apply_log_window_opacity()
 			_place_floats()
 			_apply_float_fonts()
 		return
@@ -1813,6 +1833,7 @@ func apply_ui_style() -> void:
 			_right_col.visible = false
 		_log_float.visible = true
 		_input_float.visible = true
+		apply_log_window_opacity()
 		_place_floats()
 		_apply_float_log_look()
 		_apply_float_input_look()
@@ -1838,6 +1859,10 @@ func apply_ui_style() -> void:
 		_apply_log_css()
 		_restore_input_look()
 		refresh_ui_font_size()
+	# 既存行は前の地に合わせた色で描かれているので、暗い
+	# フロート色と白地の従来色を切り替えたら描き直す。
+	if not _log_lines.is_empty():
+		_queue_log_rebuild()
 
 
 func _place_floats() -> void:
@@ -2118,8 +2143,10 @@ func _on_font_auto() -> void:
 
 
 func _apply_float_log_look() -> void:
-	## フロート時のログの見た目。地は透明にして窓の黒透過を
-	## 見せ、既定の文字色は白にする。タグやクラス色はそのまま。
+	## フロート時のログの見た目。地は透明にして窓の D 案の地を
+	## 見せ、既定の文字色は白にする。色タグ・時刻・システム色は
+	## 描画時に暗い地で読める色へ寄せる (白地の旧スタイルでは
+	## 従来色のまま)。
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(0, 0, 0, 0)
 	log_view.add_theme_stylebox_override("normal", box)
@@ -4856,9 +4883,15 @@ func _entry_bbcode(color: Variant, segments: Array) -> String:
 
 func _entry_color(channel: String) -> Variant:
 	## チャンネルに対応するログ色 (無ければ null = 既定色)。
+	## フロート表示ではスキン色を暗い地で読める色へ寄せ、
+	## スキン定義が無ければ D 案の teal／赤を使う。
 	if channel == "system":
+		if _float_mode:
+			return PhiTags.dark_log_color_value(_system_color) if _system_color != null else Color.html("#2fbfae")
 		return _system_color
 	if channel == "error":
+		if _float_mode:
+			return PhiTags.dark_log_color_value(_error_color) if _error_color != null else Color.html("#ff7a6b")
 		return _error_color
 	return null
 
@@ -4924,7 +4957,7 @@ func _log_line_segments(entry: Dictionary) -> Array:
 			# 出す (看板や掲示板の読み返しが、エディタのプレビューと
 			# 同じ見た目になる)。記録用の display は従来どおり
 			# タグ無しの素の文字のまま。
-			shown_bb = bbcode_line(prefix) + tagged_bbcode_line(raw_line, log_view.get_theme_font_size("normal_font_size"), _tag_colors)
+			shown_bb = bbcode_line(prefix) + tagged_bbcode_line(raw_line, log_view.get_theme_font_size("normal_font_size"), _tag_colors, _float_mode)
 		else:
 			shown_bb = bbcode_line(display)
 		return [{"bb": head + shown_bb}]
@@ -4960,7 +4993,7 @@ func _segment_bbcode(raw_seg: String, font_size: int) -> String:
 	## 同じ規則: タグがあれば効かせ、URL はリンクにする)。
 	var plain_seg := PhiTags.plain_text(raw_seg)
 	if raw_seg != plain_seg:
-		return tagged_bbcode_line(raw_seg, font_size, _tag_colors)
+		return tagged_bbcode_line(raw_seg, font_size, _tag_colors, _float_mode)
 	return bbcode_line(plain_seg)
 
 
@@ -5339,8 +5372,8 @@ func _flush_log_batch() -> void:
 		if now71 - _flood_progress_at >= 1000:
 			_flood_progress_at = now71
 			log_view.append_text(
-				"[color=#888888]（大量の行を受信中… %d 行）[/color]\n"
-				% _flood_received)
+				"[color=%s]（大量の行を受信中… %d 行）[/color]\n"
+				% ["#aeb6c2" if _float_mode else "#888888", _flood_received])
 			_log_view_lines += 1
 			if _log_at_bottom() and (_config == null or not _config.scroll_stop):
 				_pin_bottom_pending = true
@@ -5596,9 +5629,13 @@ func time_prefix_bbcode(stamp: String) -> String:
 	## 行頭の [HH:MM] を Philly 風に色付きで出す BBCode。
 	## 色はスキンの Log.css の .class_time (Philly の既定スキンは teal、
 	## 読めなければ #008080)、大きさは本文の 90% (Philly の指定どおり)。
-	var col := "008080"
+	## フロート表示では暗い地で読める色へ寄せる (既定は D 案の
+	## #2fbfae)。白地の旧スタイルでは従来色のまま。
+	var col := "2fbfae" if _float_mode else "008080"
 	if _time_color != null:
 		var c: Color = _time_color
+		if _float_mode:
+			c = PhiTags.dark_log_color_value(c)
 		col = c.to_html(false)
 	var seg := "[color=#" + col + "][lb]" + stamp + "[rb] [/color]"
 	var fs := log_view.get_theme_font_size("font_size")
@@ -5627,7 +5664,7 @@ static func bbcode_line(text: String) -> String:
 	return out
 
 
-static func tagged_bbcode_line(raw: String, base_size: int, colors: Dictionary = {}) -> String:
+static func tagged_bbcode_line(raw: String, base_size: int, colors: Dictionary = {}, dark_log: bool = false) -> String:
 	## タグ入りの行の表示用 BBCode。タグは PhiTags で BBCode に
 	## 変え (看板エディタのプレビューと同じ変換)、URL は
 	## bbcode_line と同じ形のリンクにする。
@@ -5635,16 +5672,16 @@ static func tagged_bbcode_line(raw: String, base_size: int, colors: Dictionary =
 	var text := PhiTags.tagged_text(raw)
 	var spans := url_spans(text)
 	if spans.is_empty():
-		return PhiTags.to_bbcode(text, base_size, colors)
+		return PhiTags.to_bbcode(text, base_size, colors, dark_log)
 	var out := ""
 	var pos := 0
 	for span in spans:
 		var start: int = span[0]
 		var url: String = span[1]
-		out += PhiTags.to_bbcode(text.substr(pos, start - pos), base_size, colors)
+		out += PhiTags.to_bbcode(text.substr(pos, start - pos), base_size, colors, dark_log)
 		out += "[url=" + url + "][color=#" + LOG_LINK_COLOR + "][u]" + escape_bbcode(url) + "[/u][/color][/url]"
 		pos = start + url.length()
-	out += PhiTags.to_bbcode(text.substr(pos), base_size, colors)
+	out += PhiTags.to_bbcode(text.substr(pos), base_size, colors, dark_log)
 	return out
 
 

@@ -1,6 +1,7 @@
 extends SceneTree
 ## 第38段: ログ行頭の時刻 [HH:MM] を Philly 風に色付きで出す。
-## 色はスキンの Log.css の .class_time (無ければ teal #008080)、
+## 色はスキンの Log.css の .class_time (無ければ teal #008080。
+## フロート表示では D 案で #2fbfae へ寄せる、第174段)、
 ## 大きさは本文の 90%。記録 (コピー・保存用) の display は従来どおり
 ## 時刻なしのまま。
 
@@ -35,16 +36,16 @@ func _run() -> void:
 	main.call("_activate_tab", tab)
 	await create_timer(0.3).timeout
 
-	# (1) 既定 (teal) の接頭辞 BBCode
+	# (1) 既定の接頭辞 BBCode (フロート表示なので D 案の teal)
 	var seg := str(tab.call("time_prefix_bbcode", "21:41"))
-	check(seg.contains("[color=#008080]"), "time prefix uses teal by default: " + seg)
+	check(seg.contains("[color=#2fbfae]"), "time prefix uses D-plan teal by default: " + seg)
 	check(seg.contains("[lb]21:41[rb] "), "time prefix keeps [HH:MM] text")
 	check(seg.ends_with("[/color]") or seg.ends_with("[/font_size]"), "time prefix closes tags")
 
 	# (2) スキン色があればそれを使う
 	tab.set("_time_color", Color(1, 0, 0))
 	var seg2 := str(tab.call("time_prefix_bbcode", "09:05"))
-	check(seg2.contains("[color=#ff0000]"), "time prefix uses skin color: " + seg2)
+	check(seg2.contains("[color=#ff7a6b]"), "time prefix lifts skin red on dark log: " + seg2)
 	tab.set("_time_color", null)
 
 	# (3) 本文 20px なら時刻は 90% の 18px

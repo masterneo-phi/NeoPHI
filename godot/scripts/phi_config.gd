@@ -33,6 +33,9 @@ extends RefCounted
 ##   (既定200msなら実効300ms、第169段)。0 で待ちなし。
 ## [Disp] InputHeight … 入力欄の高さ(ピクセル)。負なら未設定で、
 ##   既定の3行ぶんにする。ログとの境目のドラッグで変わる。
+## [Disp] LogWindowOpacity … フロートするログ／チャット窓の
+##   地の不透明度 (%、30〜100、既定 85)。100 で透けず、
+##   小さいほど地図が透ける。
 ## [Log] ScrollStop … ログの自動スクロールを止めるか。
 ## [Log] LogAutoSave, LogSaveDir, LogSaveHtml, LogSaveDeleteTag,
 ##   LogSaveTextWithTime … ログの自動保存(第4段。Philly.ini 互換)。
@@ -101,6 +104,12 @@ const MAX_MOVE_REPEAT_START_MS := 1000
 ## 既定は従来の 176px では小さいという指摘を受けて 256px。
 ## 地図領域が狭い時は MapView 側で領域内に収まる大きさへ
 ## 自動で縮めるので、ここでは希望する大きさだけを持つ。
+## フロートログ／チャット窓の地の不透明度 (%)。既定 85 は
+## 2027-01-01 の D 案サンプルで、明るい地図の上でも青・赤が
+## 読めて、地図もうっすら透ける値として選ばれた。
+const DEFAULT_LOG_WINDOW_OPACITY := 85
+const MIN_LOG_WINDOW_OPACITY := 30
+const MAX_LOG_WINDOW_OPACITY := 100
 const DEFAULT_AUTOMAP_SIZE := 256
 const MIN_AUTOMAP_SIZE := 128
 const MAX_AUTOMAP_SIZE := 512
@@ -164,6 +173,8 @@ var input_float_rect := Rect2(0, 0, 0, 0)
 ## 8〜48)。設定画面で数値を指定する (ユーザーの指定)。
 var log_font_size := 0
 var input_font_size := 0
+## フロートログ／チャット窓の地の不透明度 (%)。
+var log_window_opacity := DEFAULT_LOG_WINDOW_OPACITY
 ## メニューバー・プルダウンメニュー・タブなどのフォントサイズ。
 ## かつては地図の倍率 (窓の大きさ) に連動していたが、タブの
 ## 切断・終了で極端に小さくなる事があったため連動を廃止し、
@@ -281,6 +292,7 @@ func reset() -> void:
 	map_align = 0
 	log_font_size = 0
 	input_font_size = 0
+	log_window_opacity = DEFAULT_LOG_WINDOW_OPACITY
 	menu_font_size = 20
 	toolbar_icon_size = 0
 	log_float_rect = Rect2(0, 0, 0, 0)
@@ -379,6 +391,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	map_align = clampi(int(cfg.get_value("Disp", "MapAlign", 0)), 0, 2)
 	log_font_size = clampi(int(cfg.get_value("Disp", "LogFontSize", 0)), 0, 48)
 	input_font_size = clampi(int(cfg.get_value("Disp", "InputFontSize", 0)), 0, 48)
+	log_window_opacity = clampi(int(cfg.get_value("Disp", "LogWindowOpacity", DEFAULT_LOG_WINDOW_OPACITY)), MIN_LOG_WINDOW_OPACITY, MAX_LOG_WINDOW_OPACITY)
 	menu_font_size = clampi(int(cfg.get_value("Disp", "MenuFontSize", 20)), 10, 48)
 	toolbar_icon_size = clampi(int(cfg.get_value("Disp", "ToolbarIconSize", 0)), 0, 64)
 	# フロート窓の位置と大きさ。幅と高さがそろって正なら採用する。
@@ -472,6 +485,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Disp", "MapAlign", map_align)
 	cfg.set_value("Disp", "LogFontSize", log_font_size)
 	cfg.set_value("Disp", "InputFontSize", input_font_size)
+	cfg.set_value("Disp", "LogWindowOpacity", clampi(log_window_opacity, MIN_LOG_WINDOW_OPACITY, MAX_LOG_WINDOW_OPACITY))
 	cfg.set_value("Disp", "MenuFontSize", menu_font_size)
 	cfg.set_value("Disp", "ToolbarIconSize", toolbar_icon_size)
 	cfg.set_value("Disp", "LogFloatX", log_float_rect.position.x)

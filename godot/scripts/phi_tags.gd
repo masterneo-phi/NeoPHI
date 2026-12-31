@@ -38,7 +38,96 @@ const DEFAULT_SPECIAL_COLORS := {
 }
 
 
-static func to_bbcode(text: String, base_size: int, colors: Dictionary = {}) -> String:
+## 暗いフロートログ (新スタイル) の地と文字色。2027-01-01 に
+## ユーザーが選んだ D 案: 地は真っ黒でなく #171b23、青・赤など
+## 暗い色だけ明るい側へ寄せ、白・水色・黄色など既に明るい色は
+## そのままにする。白地の旧スタイルと看板プレビューには掛けない。
+const DARK_LOG_BG := "#171b23"
+const DARK_LOG_COLORS := {
+	"+hp": "#3fbf5f", "-hp": "#ff7a6b",
+	"+mp": "#7aa8ff", "-mp": "#ff7a6b",
+	"black": "#c9d1dd", "#000000": "#c9d1dd",
+	"red": "#ff7a6b", "#ff0000": "#ff7a6b",
+	"darkred": "#e08a76", "maroon": "#d98c74", "#800000": "#d98c74",
+	"firebrick": "#e08a76", "crimson": "#ff7f92",
+	"brown": "#e09a7a", "#a52a2a": "#e09a7a",
+	"saddlebrown": "#d99a68", "sienna": "#e09a72", "chocolate": "#eda06a",
+	"green": "#3fbf5f", "#008000": "#3fbf5f",
+	"darkgreen": "#35b85a", "forestgreen": "#4cc46a", "seagreen": "#45c48d",
+	"olive": "#b8c25e", "#808000": "#b8c25e", "darkolivegreen": "#a9bd6a",
+	"blue": "#7aa8ff", "#0000ff": "#7aa8ff",
+	"darkblue": "#8b9dff", "navy": "#8b9dff", "#000080": "#8b9dff",
+	"mediumblue": "#8b9dff", "royalblue": "#82a6ff",
+	"steelblue": "#7db3e8", "cornflowerblue": "#8fb0ff",
+	"slateblue": "#a99cff", "darkslateblue": "#a99cff",
+	"indigo": "#a58cff", "#4b0082": "#a58cff",
+	"purple": "#c792ea", "#800080": "#c792ea", "darkviolet": "#c792ea",
+	"darkmagenta": "#e58ad6",
+	"teal": "#2fbfae", "#008080": "#2fbfae", "darkcyan": "#2fbfae",
+	"gray": "#b8bec9", "grey": "#b8bec9", "#808080": "#b8bec9",
+	"#888888": "#aeb6c2", "darkgray": "#aeb6c2", "darkgrey": "#aeb6c2",
+	"dimgray": "#a7b0bd", "dimgrey": "#a7b0bd",
+	"slategray": "#a9b8c6", "slategrey": "#a9b8c6",
+	"darkslategray": "#7fb3ad", "darkslategrey": "#7fb3ad",
+}
+
+
+static func _relative_luminance(color: Color) -> float:
+	var parts := [color.r, color.g, color.b]
+	var weights := [0.2126, 0.7152, 0.0722]
+	var total := 0.0
+	for i in 3:
+		var c := clampf(float(parts[i]), 0.0, 1.0)
+		c = c / 12.92 if c <= 0.04045 else pow((c + 0.055) / 1.055, 2.4)
+		total += float(weights[i]) * c
+	return total
+
+
+static func dark_log_contrast(color: Color) -> float:
+	## D 案の地 #171b23 に対するコントラスト比。
+	var bg := Color.html(DARK_LOG_BG)
+	return (_relative_luminance(color) + 0.05) / (_relative_luminance(bg) + 0.05)
+
+
+static func dark_log_color(value: String) -> String:
+	## 暗いフロートログで読める色へ寄せる。既知の暗い色名・
+	## 特殊カラーは D 案の対応表、任意の 16 進とスキン色は
+	## コントラスト比 4.5 未満のものだけ白へ寄せて底上げする。
+	## 既に明るい色と未知の色名はそのまま返す。
+	var v := value.strip_edges().to_lower()
+	if DARK_LOG_COLORS.has(v):
+		return str(DARK_LOG_COLORS[v])
+	var hex := v.trim_prefix("#")
+	if hex.length() == 3:
+		hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
+	if hex.length() != 6:
+		return v
+	for i in hex.length():
+		var c := hex.unicode_at(i)
+		if not ((c >= 0x30 and c <= 0x39) or (c >= 0x61 and c <= 0x66)):
+			return v
+	if DARK_LOG_COLORS.has("#" + hex):
+		return str(DARK_LOG_COLORS["#" + hex])
+	var color := Color.html("#" + hex)
+	if dark_log_contrast(color) >= 4.5:
+		return "#" + hex
+	# 色相を保ったまま白へ寄せる。最小の寄せ幅を二分探索する。
+	var lo := 0.0
+	var hi := 1.0
+	for i in 24:
+		var mid := (lo + hi) * 0.5
+		if dark_log_contrast(color.lerp(Color.WHITE, mid)) >= 4.5:
+			hi = mid
+		else:
+			lo = mid
+	return "#" + color.lerp(Color.WHITE, hi).to_html(false)
+
+
+static func dark_log_color_value(color: Color) -> Color:
+	return Color.html(dark_log_color("#" + color.to_html(false)))
+
+
+static func to_bbcode(text: String, base_size: int, colors: Dictionary = {}, dark_log: bool = false) -> String:
 	## プレビュー用に `/*...*/` タグを BBCode へ変換する。
 	## 対応するのは色・サイズ・スタイルで、フォント名や画像など
 	## 描けないものは落とす。閉じタグ `/*.*/` は開いているものを
@@ -64,7 +153,7 @@ static func to_bbcode(text: String, base_size: int, colors: Dictionary = {}) -> 
 			if lower == "br":
 				out += "\n"
 				continue
-			out += _bbcode_for_tag(lower, base_size, stack, colors)
+			out += _bbcode_for_tag(lower, base_size, stack, colors, dark_log)
 			continue
 		var next := text.find("/*", i)
 		if next < 0:
@@ -90,7 +179,7 @@ static func _escape_bb(text: String) -> String:
 	return out
 
 
-static func _bbcode_for_tag(lower: String, base_size: int, stack: Array, colors: Dictionary = {}) -> String:
+static func _bbcode_for_tag(lower: String, base_size: int, stack: Array, colors: Dictionary = {}, dark_log: bool = false) -> String:
 	## タグ1つ分の BBCode を返す。stack へ閉じ側を積む。
 	for prefix in ["color=", "cl=", "c="]:
 		if lower.begins_with(prefix):
@@ -102,13 +191,13 @@ static func _bbcode_for_tag(lower: String, base_size: int, stack: Array, colors:
 			var special := str(colors.get(value, DEFAULT_SPECIAL_COLORS.get(value, "")))
 			if not special.is_empty():
 				stack.append("[/color]")
-				return "[color=%s]" % special
+				return "[color=%s]" % (dark_log_color(special) if dark_log else special)
 			var re := RegEx.new()
 			re.compile("^[a-z0-9#]+$")
 			if re.search(value) == null:
 				return ""
 			stack.append("[/color]")
-			return "[color=%s]" % value
+			return "[color=%s]" % (dark_log_color(value) if dark_log else value)
 	if lower.begins_with("size="):
 		var value := lower.substr(5)
 		var size := 0

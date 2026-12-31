@@ -179,6 +179,7 @@ var _display_menu_spin: SpinBox = null
 var _display_icon_spin: SpinBox = null
 var _display_repeat_spin: SpinBox = null
 var _display_repeat_start_spin: SpinBox = null
+var _display_log_opacity_spin: SpinBox = null
 var _automap_size_dialog: ConfirmationDialog = null
 var _automap_size_slider: HSlider = null
 var _automap_size_spin: SpinBox = null
@@ -2461,6 +2462,7 @@ func _do_action(action_name: String) -> void:
 			for t in _tabs:
 				t.apply_scroll_stop()
 				t.apply_automap()
+				t.apply_log_window_opacity()
 			_update_action_states()
 			if tab != null:
 				_apply_tab_bgm(tab)
@@ -2471,6 +2473,7 @@ func _do_action(action_name: String) -> void:
 			for t in _tabs:
 				t.apply_scroll_stop()
 				t.apply_automap()
+				t.apply_log_window_opacity()
 			_update_action_states()
 			_log_active("system", "初期設定に戻しました(スキンと地図の大きさは次回起動から有効です)")
 		"clear-cache":
@@ -3892,6 +3895,15 @@ func _show_display_size_dialog() -> void:
 		_display_repeat_start_spin.max_value = PhiConfig.MAX_MOVE_REPEAT_START_MS
 		_display_repeat_start_spin.step = 10
 		box.add_child(_display_repeat_start_spin)
+		var opacity_label := Label.new()
+		opacity_label.text = "ログ・チャット窓の不透明度 (%d〜%d%%、既定 %d%%。100 で透けず、小さいほど地図が透ける)" % [PhiConfig.MIN_LOG_WINDOW_OPACITY, PhiConfig.MAX_LOG_WINDOW_OPACITY, PhiConfig.DEFAULT_LOG_WINDOW_OPACITY]
+		box.add_child(opacity_label)
+		_display_log_opacity_spin = SpinBox.new()
+		_display_log_opacity_spin.min_value = PhiConfig.MIN_LOG_WINDOW_OPACITY
+		_display_log_opacity_spin.max_value = PhiConfig.MAX_LOG_WINDOW_OPACITY
+		_display_log_opacity_spin.step = 5
+		_display_log_opacity_spin.suffix = "%"
+		box.add_child(_display_log_opacity_spin)
 		_display_size_dialog.confirmed.connect(_on_display_size_confirmed)
 		_draggable_title(box, _display_size_dialog)
 		add_child(_display_size_dialog)
@@ -3899,7 +3911,8 @@ func _show_display_size_dialog() -> void:
 	_display_icon_spin.value = _config.toolbar_icon_size
 	_display_repeat_spin.value = _config.move_repeat_ms
 	_display_repeat_start_spin.value = _config.move_repeat_start_ms
-	_display_size_dialog.popup_centered(Vector2i(360, 340))
+	_display_log_opacity_spin.value = _config.log_window_opacity
+	_display_size_dialog.popup_centered(Vector2i(430, 420))
 
 
 func _on_display_size_confirmed() -> void:
@@ -3907,8 +3920,10 @@ func _on_display_size_confirmed() -> void:
 	_config.toolbar_icon_size = int(_display_icon_spin.value)
 	_config.move_repeat_ms = int(_display_repeat_spin.value)
 	_config.move_repeat_start_ms = int(_display_repeat_start_spin.value)
+	_config.log_window_opacity = clampi(int(_display_log_opacity_spin.value), PhiConfig.MIN_LOG_WINDOW_OPACITY, PhiConfig.MAX_LOG_WINDOW_OPACITY)
 	_apply_chrome_size()
 	for t in _tabs:
+		t.apply_log_window_opacity()
 		t.refresh_ui_font_size()
 		t.refresh_toolbar_icon_size()
 	_save_config()
