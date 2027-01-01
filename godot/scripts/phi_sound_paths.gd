@@ -30,13 +30,27 @@ static func resolve_se(entry: String, roots: Array) -> String:
 		return ""
 	if is_absolute(rel):
 		return rel if FileAccess.file_exists(rel) else ""
+	# 表記のままを先に、次に sound/se と sound/s.e の
+	# 入れ替え・ファイル名だけの形を救済する (Philly 時代の
+	# sound/s.e/職員1.wav のような登録を、置き場所が
+	# sound/se 側でも拾えるようにする)。
+	var variants: Array[String] = [rel]
+	if rel.begins_with("sound/s.e/"):
+		variants.append("sound/se/" + rel.substr(10))
+	elif rel.begins_with("sound/se/"):
+		variants.append("sound/s.e/" + rel.substr(9))
+	for alt in ["sound/se/", "sound/s.e/"]:
+		var cand: String = alt + rel.get_file()
+		if not variants.has(cand):
+			variants.append(cand)
 	for root in roots:
 		var base := str(root).replace("\\", "/").trim_suffix("/")
 		if base.is_empty():
 			continue
-		var path := base + "/" + rel
-		if FileAccess.file_exists(path):
-			return path
+		for variant in variants:
+			var path := base + "/" + variant
+			if FileAccess.file_exists(path):
+				return path
 	return ""
 
 

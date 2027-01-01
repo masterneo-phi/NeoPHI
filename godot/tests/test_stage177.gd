@@ -258,6 +258,29 @@ func _run() -> void:
 	check(not PhiWav.is_http_url("sound\\se\\a.wav"), "is_http_url local")
 	check(PhiWav.url_audio_ext("http://h.example/a.WAV?x=1") == "wav",
 			"url ext wav")
+	check(PhiWav.url_audio_ext("http://h.example/sol_forest001.mid") == "mid",
+			"url ext mid")
+	check(PhiWav.is_midi_data(PackedByteArray([0x4d, 0x54, 0x68, 0x64, 0, 0])),
+			"midi magic MThd")
+	check(not PhiWav.is_midi_data(_wav_bytes()), "wav is not midi")
+	check(PhiTags.plain_text("声 /*snd=http://h.example/a.wav*/ です")
+			== "声 [音声: http://h.example/a.wav] です",
+			"snd tag shown as sound label")
+	# SoundRegexp の sound/s.e/職員1.wav 登録: 置き場所が
+	# sound/se 側でも、表記どおり s.e 側でも解決できる。
+	var se_root := "user://stage177_se"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(
+			se_root + "/sound/se"))
+	var se_file := FileAccess.open(se_root + "/sound/se/職員1.wav",
+			FileAccess.WRITE)
+	se_file.store_buffer(_wav_bytes())
+	se_file.close()
+	check(PhiSoundPaths.resolve_se("sound/s.e/職員1.wav", [se_root])
+			== se_root + "/sound/se/職員1.wav",
+			"s.e entry resolves to sound/se file")
+	check(PhiSoundPaths.resolve_se("sound\\s.e\\職員1.wav", [se_root])
+			== se_root + "/sound/se/職員1.wav",
+			"s.e entry with backslashes resolves")
 	check(PhiWav.decode_audio_buffer(_wav_bytes(), "wav") != null,
 			"decode wav buffer")
 	check(PhiWav.decode_audio_buffer(_wav_bytes()) != null,

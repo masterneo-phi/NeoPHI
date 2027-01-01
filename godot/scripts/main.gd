@@ -308,7 +308,19 @@ func _ready() -> void:
 	# 最初の MIDI 再生の時)。
 	_sound_engine = PhiSoundEngine.new()
 	add_child(_sound_engine)
-	_sound_engine.setup(_config, _assets.philly_roots)
+	# 効果音の探索先は Philly ルートに加え、設定フォルダ
+	# (user://)・実行ファイルの隣・カレントも見る。SoundFile.ini
+	# を設定フォルダへ移し、wav をその下 (sound/s.e/ 等) に
+	# 置いた形でも拾えるようにするため。
+	var sound_roots: Array = []
+	for root in _assets.philly_roots:
+		sound_roots.append(root)
+	sound_roots.append("user://")
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	if not exe_dir.is_empty():
+		sound_roots.append(exe_dir)
+	sound_roots.append(".")
+	_sound_engine.setup(_config, sound_roots)
 	_sound_engine.flash_line_requested.connect(_on_sound_flash_line)
 	_load_sound_data()
 	_build_ui()

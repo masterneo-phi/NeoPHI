@@ -164,10 +164,15 @@ static func extract_snd_urls(raw_text: String) -> Array[String]:
 
 
 static func url_audio_ext(url: String) -> String:
-	## URL のパス部分の拡張子 (wav/ogg/mp3 以外は "")。
+	## URL のパス部分の拡張子 (wav/ogg/mp3/mid/midi 以外は "")。
 	var path := url.split("?")[0].split("#")[0]
 	var ext := path.get_extension().to_lower()
-	return ext if ext in ["wav", "ogg", "mp3"] else ""
+	return ext if ext in ["wav", "ogg", "mp3", "mid", "midi"] else ""
+
+
+static func is_midi_data(data: PackedByteArray) -> bool:
+	## Standard MIDI File か (先頭の MThd)。
+	return data.size() >= 4 and _tag(data, 0) == "MThd"
 
 
 static func decode_audio_buffer(data: PackedByteArray,

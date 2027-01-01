@@ -65,6 +65,7 @@ var _url_streams: Dictionary = {} # url -> AudioStream
 var _url_requests: Dictionary = {} # url -> HTTPRequest
 var _url_queue: Array[String] = []
 var _url_failed_at: Dictionary = {} # url -> 失敗時刻 (msec)
+var _url_midi: MidiPlayer = null # 音声URLの .mid 用 (BGMとは別)
 
 
 func _init() -> void:
@@ -185,7 +186,16 @@ func play_sound_url(url: String) -> void:
 	if not PhiWav.is_http_url(url):
 		return
 	se_requested.emit(url)
-	if _url_streams.has(url):
+	if PhiWav.url_audio_ext(url) in ["mid", "midi"]:
+		# MIDI は AudioStream にならないので、キャッシュ
+		# ファイルをそのまま MIDI プレイヤーで鳴らす。
+		if FileAccess.file_exists(_cache_path(url)):
+			if _play_url_midi(_cache_path(url)):
+				sound_url_started.emit(url)
+			else:
+				_mark_url_failed(url)
+			return
+	elif _url_streams.has(url):
 		_play_stream(_url_streams[url], url)
 		sound_url_started.emit(url)
 		return
@@ -229,6 +239,8 @@ func _cache_path(url: String) -> String:
 
 
 func _load_cached_url(url: String) -> AudioStream:
+	if PhiWav.url_audio_ext(url) in ["mid", "midi"]:
+		return null # MIDI はファイルのまま鳴らす側で扱う
 	var path := _cache_path(url)
 	if not FileAccess.file_exists(path):
 		return null
@@ -266,10 +278,22 @@ func _on_url_downloaded(result: int, response_code: int,
 	if req != null and is_instance_valid(req):
 		req.queue_free()
 	var stream: AudioStream = null
+	var midi_ok := false
 	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200 \
 			and not body.is_empty() and body.size() <= SOUND_URL_MAX_BYTES:
-		stream = PhiWav.decode_audio_buffer(body, PhiWav.url_audio_ext(url))
-	if stream == null:
+		if PhiWav.url_audio_ext(url) in ["mid", "midi"]:
+			midi_ok = PhiWav.is_midi_data(body)
+		else:
+			stream = PhiWav.decode_audio_buffer(body, PhiWav.url_audio_ext(url))
+	if midi_ok:
+		_url_failed_at.erase(url)
+		_store_cached_url(url, body)
+		if _config != null and _config.sound_play and _config.sound_url_play:
+			if _play_url_midi(_cache_path(url)):
+				sound_url_started.emit(url)
+			else:
+				_mark_url_failed(url)
+	elif stream == null:
 		_mark_url_failed(url)
 	else:
 		_url_failed_at.erase(url)
@@ -280,6 +304,25 @@ func _on_url_downloaded(result: int, response_code: int,
 			_play_stream(stream, url)
 			sound_url_started.emit(url)
 	_pump_url_queue()
+
+
+func _play_url_midi(path: String) -> bool:
+	## 音声URLで取得した .mid を1回だけ鳴らす (BGM の
+	## 再生・リピートには触らない)。サウンドフォントが
+	## 無ければ false。
+	if not _bgm.midi_available():
+		return false
+	if _url_midi == null:
+		_url_midi = MidiPlayer.new()
+		_url_midi.load_all_voices_from_soundfont = true
+		_url_midi.max_polyphony = 64
+		add_child(_url_midi)
+		_url_midi.volume_db = -10.0
+		_url_midi.loop = false
+		_url_midi.soundfont = _bgm.soundfont_path
+	_url_midi.file = ProjectSettings.globalize_path(path)
+	_url_midi.play()
+	return _url_midi.playing
 
 
 func _mark_url_failed(url: String) -> void:

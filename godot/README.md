@@ -971,13 +971,18 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   ルールで鳴ります。SoundFile の値が `http://` / `https://`
   の URL ならダウンロードして再生し（第177段）、ログ行の
   `/*snd=URL*/` タグも同じ経路で鳴ります（裸の URL は
-  自動再生しません）。上限は1件5MiB・15秒・同時取得2件
+  自動再生しません。個人の発言に含めたタグも対象で、
+  表示は `[音声: URL]`。形式は wav/ogg/mp3 と mid/midi で、
+  MIDI は BGM とは別のプレイヤーで1回だけ合成再生します）。上限は1件5MiB・15秒・同時取得2件
   （待ち行列8件）で、取得分は `user://SoundCache/` に
   残して2回目以降を即時再生し、全体64MiBを超えたら
   古い順に消します。失敗は無音です。表示メニュー
   「音声URLを再生する」（`[Sound] SoundUrlPlay`、既定 on）で
-  切れます。音ファイルは Philly ルート相対か
-  絶対パスで探し（`scripts/phi_sound_paths.gd`）、WAV は
+  切れます。音ファイルは Philly ルート・設定フォルダ
+  （`user://`）・実行ファイルの隣・カレントからの相対か
+  絶対パスで探し（`scripts/phi_sound_paths.gd`。
+  `sound/s.e/職員1.wav` のような Philly 時代の登録は
+  置き場所が `sound/se/` 側でも解決します）、WAV は
   自前の読み込み（`scripts/phi_wav.gd`、PCM 8/16/24/32bit と
   float32）、OGG/MP3 は Godot の読み込みで再生します。同時に
   鳴る場合に備えて再生チャンネルは4つを回します

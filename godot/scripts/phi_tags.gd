@@ -14,6 +14,7 @@ static func plain_text(text: String) -> String:
 	var out := _replace_br(text)
 	out = _strip_img_wnd(out)
 	out = _replace_img(out)
+	out = _replace_snd(out)
 	out = _strip_all_tags(out)
 	out = out.replace("はーと", "♥")
 	return out
@@ -25,6 +26,7 @@ static func tagged_text(text: String) -> String:
 	var out := _replace_br(text)
 	out = _strip_img_wnd(out)
 	out = _replace_img(out)
+	out = _replace_snd(out)
 	out = out.replace("はーと", "♥")
 	return out
 
@@ -324,6 +326,28 @@ static func _replace_img(text: String) -> String:
 		if not body.is_empty():
 			url = body.split(" ", false, 1)[0]
 		var replacement := "[画像: %s]" % url if not url.is_empty() else "[画像]"
+		out = out.substr(0, start) + replacement + out.substr(close + 2)
+		pos = start + replacement.length()
+	return out
+
+
+static func _replace_snd(text: String) -> String:
+	# /*snd=URL*/ は音声URL再生のタグ。表示は [音声: URL] で
+	# 残す (画像タグと同じ形、PHIA と同じ。再生は呼び出し側)。
+	var out := text
+	var pos := 0
+	while true:
+		var start := _find_tag_open(out, pos, "snd=")
+		if start < 0:
+			break
+		var close := out.find("*/", start)
+		if close < 0:
+			break
+		var body := out.substr(start + 6, close - (start + 6)).strip_edges()
+		var url := ""
+		if not body.is_empty():
+			url = body.split(" ", false, 1)[0]
+		var replacement := "[音声: %s]" % url if not url.is_empty() else "[音声]"
 		out = out.substr(0, start) + replacement + out.substr(close + 2)
 		pos = start + replacement.length()
 	return out

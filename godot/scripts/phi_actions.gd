@@ -143,7 +143,7 @@ const ACTIONS := {
 	"LogImage": {"caption": "ログに画像を表示", "hint": "ログ中の画像タグを画像そのもので表示する", "kind": "image-toggle"},
 	"PlayBGM": {"caption": "BGM を再生する", "hint": "サーバーから指定されたBGM(MIDI)を再生する", "kind": "bgm-toggle"},
 	"PlaySE": {"caption": "効果音を再生する", "hint": "ログに合わせて効果音 (SoundRegexp.ini / SoundFile.ini、設定フォルダに置く) を再生する。SoundFile に URL を書くとダウンロードして再生する", "kind": "se-toggle"},
-	"PlaySoundUrl": {"caption": "音声URLを再生する", "hint": "ログ行の /*snd=URL*/ タグと SoundFile.ini の URL をダウンロードして再生する (裸の URL は再生しない)", "kind": "sound-url-toggle"},
+	"PlaySoundUrl": {"caption": "音声URLを再生する", "hint": "ログ行の /*snd=URL*/ タグと SoundFile.ini の URL をダウンロードして再生する (wav/ogg/mp3/mid、裸の URL は再生しない)", "kind": "sound-url-toggle"},
 	"MasterMagicAlways": {"caption": "超魔法メニューを常に出す", "hint": "マスター (EXP 99999999) でなくても超魔法メニューを表示する", "kind": "master-magic-toggle"},
 	"OpenConfigFolder": {"caption": "設定フォルダを開く", "hint": "設定フォルダを開く", "kind": "open-config-folder"},
 	"CheckUpdate": {"caption": "更新を確認", "hint": "GitHub の最新リリースを確認する", "kind": "update-check"},
