@@ -144,6 +144,7 @@ const ACTIONS := {
 	"MasterMagicAlways": {"caption": "超魔法メニューを常に出す", "hint": "マスター (EXP 99999999) でなくても超魔法メニューを表示する", "kind": "master-magic-toggle"},
 	"OpenConfigFolder": {"caption": "設定フォルダを開く", "hint": "設定フォルダを開く", "kind": "open-config-folder"},
 	"CheckUpdate": {"caption": "更新を確認", "hint": "GitHub の最新リリースを確認する", "kind": "update-check"},
+	"AutoUpdateCheck": {"caption": "起動時に更新を自動確認", "hint": "起動時に GitHub の最新リリースを自動で確認する。外すと自動確認はせず、手動の「更新を確認」だけになる", "kind": "auto-update-toggle"},
 	"VersionInfo": {"caption": "NeoPHI " + PhiVersion.VERSION, "hint": "バージョン情報を表示する", "kind": "about"},
 }
 
@@ -154,7 +155,7 @@ const MENUS := [
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
 	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
-	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
+	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "AutoUpdateCheck", "VersionInfo"]},
 ]
 
 ## ツールバーに並べるアクション。"-" は区切り。

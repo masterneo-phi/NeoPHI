@@ -52,6 +52,8 @@ extends RefCounted
 ## [Priv] PopupPrivForm … priv を受けたら priv ウィンドウを出すか。
 ## [Sound] SoundPlay, PlayBgm, PlayBgmDeactivate … 効果音と BGM
 ##   (第5段。Philly.ini 互換)。
+## [Update] AutoCheck … 起動時の自動更新確認 (GitHub) をするか。
+##   off でもメニューの「更新を確認」手動確認はできる。
 
 const DEFAULT_PATH := "user://NeoPHI.ini"
 
@@ -259,6 +261,9 @@ var master_magic_always := false
 ## アプリがアクティブでない時も BGM を鳴らすか
 ## (Philly PlayBgmDeactivate。off なら非アクティブで一時停止)。
 var play_bgm_deactivate := false
+## 起動時に GitHub へ自動で更新確認するか (既定 on)。
+## ツールメニューの「起動時に更新を自動確認」で切り替える。
+var auto_update_check := true
 
 
 func split_offset_for(total_width: int, separation: float) -> int:
@@ -456,6 +461,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	popup_priv_form = bool(cfg.get_value("Priv", "PopupPrivForm", true))
 	sound_play = bool(cfg.get_value("Sound", "SoundPlay", true))
 	play_bgm = bool(cfg.get_value("Sound", "PlayBgm", true))
+	auto_update_check = bool(cfg.get_value("Update", "AutoCheck", true))
 	master_magic_always = bool(cfg.get_value("MasterMagic", "MasterMagicMenu", false))
 	play_bgm_deactivate = bool(cfg.get_value("Sound", "PlayBgmDeactivate", false))
 	return true
@@ -530,6 +536,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Priv", "PopupPrivForm", popup_priv_form)
 	cfg.set_value("Sound", "SoundPlay", sound_play)
 	cfg.set_value("Sound", "PlayBgm", play_bgm)
+	cfg.set_value("Update", "AutoCheck", auto_update_check)
 	cfg.set_value("Sound", "PlayBgmDeactivate", play_bgm_deactivate)
 	cfg.set_value("MasterMagic", "MasterMagicMenu", master_magic_always)
 	# 診断用の WireTrace は、設定保存で消えると次回起動から

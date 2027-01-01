@@ -85,6 +85,8 @@ var _delete_filter_popup: PopupMenu = null
 var _delete_filter_item := -1
 var _bgm_popup: PopupMenu = null
 var _bgm_item := -1
+var _auto_update_popup: PopupMenu = null
+var _auto_update_item := -1
 var _se_popup: PopupMenu = null
 var _se_item := -1
 var _mm_always_popup: PopupMenu = null
@@ -498,6 +500,10 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_bgm_popup = popup
 				_bgm_item = popup.get_item_index(item_id)
+			elif action_name == "AutoUpdateCheck":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_auto_update_popup = popup
+				_auto_update_item = popup.get_item_index(item_id)
 			elif action_name == "PlaySE":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_se_popup = popup
@@ -1491,6 +1497,8 @@ func _update_action_states() -> void:
 		_delete_filter_popup.set_item_checked(_delete_filter_item, _config.log_delete_filter)
 	if _bgm_popup != null and _bgm_item >= 0:
 		_bgm_popup.set_item_checked(_bgm_item, _config.play_bgm)
+	if _auto_update_popup != null and _auto_update_item >= 0:
+		_auto_update_popup.set_item_checked(_auto_update_item, _config.auto_update_check)
 	if _se_popup != null and _se_item >= 0:
 		_se_popup.set_item_checked(_se_item, _config.sound_play)
 	if _mm_always_popup != null and _mm_always_item >= 0:
@@ -2626,6 +2634,10 @@ func _do_action(action_name: String) -> void:
 			OS.shell_open(ProjectSettings.globalize_path("user://"))
 		"update-check":
 			_check_update(true)
+		"auto-update-toggle":
+			_config.auto_update_check = not _config.auto_update_check
+			_update_action_states()
+			_save_config()
 		"about":
 			_show_about()
 
@@ -2772,6 +2784,8 @@ func _start_auto_update_check() -> void:
 	## 起動時の自動チェック。配布版 (エディタでない実行) でのみ行う。
 	## テストやプローブ (エディタ実行) ではネットワークに出ない。
 	if OS.has_feature("editor"):
+		return
+	if not _config.auto_update_check:
 		return
 	var timer := Timer.new()
 	timer.one_shot = true
