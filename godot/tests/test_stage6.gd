@@ -231,6 +231,9 @@ func _test_talk_add_draft() -> void:
 	tab.input_box.text = "hello\nworld"
 	tab.set("_history_boundary", 6)
 	tab.set_talk_add("Z")
+	# 送った行 (最終行) にキャレットがある状態で後始末する。
+	tab.input_box.set_caret_line(1)
+	tab.input_box.set_caret_column(5)
 	tab._advance_history()
 	_check_eq(tab.debug_input_text(), "hello\nworld\nZ", "s6 talkadd prefilled after send")
 	_check_eq(tab.history_boundary(), 12, "s6 talkadd boundary after send")

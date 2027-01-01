@@ -90,6 +90,7 @@ const _NONE_SEND := {
 	"KeyC": "use",
 	"KeyD": "erase",
 	"KeyF": "floor item",
+	"KeyH": "hi",
 	"KeyM": "check\nlook",
 	"KeyN": "n",
 	"KeyQ": "equip",
@@ -146,7 +147,8 @@ const _CTRL_SEND := {
 }
 
 ## Alt+キー (送信系の追加分。魔法系は PhiActions の Alt 表が
-## 担う)。ユーザーの指定: 話しかけるは Option+H。Alt+数字は
+## 担う)。話しかけるは H に戻し (第176段)、Option+H も残す。
+## チャット欄・入力欄フォーカス時は handle_key が文字入力に譲る。Alt+数字は
 ## Philly 本来の詠唱 (Main が処理) に空けるため、マップ
 ## サイズは Option+Shift+数字へ移した。回転/北固定の切替
 ## (Alt+T) は表ではなく handle_key のトグル処理が担う。

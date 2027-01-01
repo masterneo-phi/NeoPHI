@@ -52,6 +52,7 @@ func _make_tab() -> PhiCharacter:
 
 func _reset(tab: PhiCharacter, text: String, caret_col: int = -1) -> void:
 	tab.call("_ime_complete_clear")
+	tab.set("_ime_complete_last_inserted", "")
 	tab.set("_ime_guard_last_ime_text", "")
 	tab.input_box.text = text
 	tab.set("_ime_guard_prev_text", text)
@@ -211,6 +212,59 @@ func _run() -> void:
 	await process_frame
 	check_eq(tab.input_box.text, "abc連", "s162 disabled guard does nothing")
 	tab.set("_ime_complete_test_forced", 1)
+
+	# (13) 再発経路: 候補が空になる遷移を見逃し、次の変換へ
+	# 直接移った形 (フレーム落ち・通知合体) でも補完される。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "ｄ"])
+	_insert(tab, "連")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 coalesced empty transition completed")
+
+	# (14) 再発経路: 本文挿入が候補の空通知より先に届いた形。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続"])
+	_insert(tab, "連")
+	_ime(tab, ["", "ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 insertion before empty notice completed")
+
+	# (15) 再発経路: 次が句読点で新しい変換が始まらない形。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", ""])
+	_insert(tab, "連")
+	_insert(tab, "、")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続、", "s162 punctuation follow completed")
+
+	# (16) 候補の入替 (連続->連属) を経た確定では補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続", "連属", ""])
+	_insert(tab, "連属")
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連属", "s162 candidate swap not completed")
+
+	# (17) 候補形成より前の挿入を後の照合へ持ち越さない。
+	_reset(tab, "abc")
+	_insert(tab, "連")
+	await process_frame
+	_ime(tab, ["れ", "れん", "れんぞく", "連続", "", "ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連", "s162 stale insertion not completed")
+
+	# (18) 全部届いた挿入が空通知より先でも二重にならない。
+	_reset(tab, "abc")
+	_ime(tab, ["れんぞく", "連続"])
+	_insert(tab, "連続")
+	_ime(tab, ["", "ｄ"])
+	await process_frame
+	await process_frame
+	check_eq(tab.input_box.text, "abc連続", "s162 full insertion first not duplicated")
 
 	tab.free()
 	print("test_stage162: ", _checks, " checks, ", _failures, " failures")

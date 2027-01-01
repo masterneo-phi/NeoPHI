@@ -2797,6 +2797,10 @@ func refresh_ui_font_size() -> void:
 	var menu_size := _menu_font_size()
 	if menu_size != _applied_menu_size:
 		_applied_menu_size = menu_size
+		if world_header != null:
+			# 地名表示は倍率連動にしない (11x11 以上は倍率が下がり
+			# 文字が読めなくなる報告)。リスト等と同じ固定設定。
+			world_header.add_theme_font_size_override("font_size", menu_size)
 		if status_panel != null:
 			status_panel.set_ui_sizes(menu_size, menu_size)
 		if _list_box != null:
@@ -2814,7 +2818,7 @@ func refresh_ui_font_size() -> void:
 		_apply_log_font_size(size)
 		input_box.add_theme_font_size_override("font_size", size)
 	if world_header != null:
-		world_header.add_theme_font_size_override("font_size", size)
+		world_header.add_theme_font_size_override("font_size", menu_size)
 	# ログ列の上の帯を、世界名ヘッダーの高さに合わせる
 	# (ログの上端と地図の上端をそろえるため)。帯の文字も
 	# ヘッダーと同じ文字サイズにする。
@@ -4852,7 +4856,7 @@ func log_message(channel: String, text: String, raw: String = "") -> void:
 			# 記録 (コピー・保存用) の display には入れない。出した
 			# 時刻を entry に残し、描き直しでも同じ時刻で出す。
 			entry["time"] = Time.get_time_string_from_system(false).substr(0, 5)
-		var spans := PhiImages.tag_spans(raw_line)
+		var spans := PhiImages.inline_spans(raw_line)
 		if not spans.is_empty():
 			var urls: Array = []
 			for span in spans:
@@ -4947,7 +4951,7 @@ func _log_line_segments(entry: Dictionary) -> Array:
 		head = time_prefix_bbcode(stamp)
 	var spans: Array = []
 	if _config.log_image_disp:
-		for span in PhiImages.tag_spans(raw_line):
+		for span in PhiImages.inline_spans(raw_line):
 			if _img_textures.has(str(span["url"])):
 				spans.append(span)
 	if spans.is_empty():
@@ -6804,18 +6808,35 @@ func _resendable_text() -> String:
 func _advance_history(sent_line: String = "") -> void:
 	## 送信後の後始末。送った行を再発言の対象として覚え、
 	## 境界を末尾まで進める (入力欄の全文が履歴になる)。
-	## キャレットを末尾に置き、表示も末尾までスクロールする。
-	## 追加発言があれば、新しい下書きとして先に入れておく
-	## (Philly の送信後の AddLine(TalkAdd))。
+	## キャレットは送った行の次の行へ進める。途中行を送った
+	## 時に最終行へ飛ぶと、複数行を順に送れないため
+	## (2027-01-01 実機報告)。最終行を送った時は新しい空行
+	## (末尾) へ進み、従来どおり空行 Enter で再発言できる。
+	## 追加発言の先入れ (Philly の送信後の AddLine(TalkAdd)) は
+	## 最終行まで送り切った時だけ行い、途中行では末尾へ
+	## 引っ張らない。
 	if not sent_line.is_empty():
 		_last_sent_text = sent_line
-	var result := PhiInputHistory.advance(input_box.text, _history_boundary)
+	var caret_line := input_box.get_caret_line()
+	var caret_col := input_box.get_caret_column()
+	var old_text := input_box.text
+	var lines_before := input_box.get_line_count()
+	var result := PhiInputHistory.advance(old_text, _history_boundary)
 	input_box.text = str(result["text"])
 	_history_boundary = int(result["boundary"])
 	var last := maxi(input_box.get_line_count() - 1, 0)
-	input_box.set_caret_line(last, true, true, 0, false)
-	input_box.set_caret_column(input_box.get_line(last).length())
-	_fill_draft_with_talk_add()
+	# advance が末尾に改行を足した分を除き、古い行の切り捨てで
+	# 消えた行数だけキャレット行をずらす。
+	var appended := 1 if not old_text.is_empty() \
+		and not old_text.ends_with("\n") else 0
+	var dropped := maxi(lines_before + appended \
+		- input_box.get_line_count(), 0)
+	var target := clampi(caret_line - dropped + 1, 0, last)
+	input_box.set_caret_line(target, true, true, 0, false)
+	input_box.set_caret_column(
+		mini(caret_col, input_box.get_line(target).length()))
+	if target == last:
+		_fill_draft_with_talk_add()
 
 
 func clear_input_history() -> void:
@@ -7445,10 +7466,15 @@ var _ime_complete_candidate := ""
 var _ime_complete_since_msec := -100000
 var _ime_complete_new_started := false
 var _ime_complete_matched_pos := -1
+## 本文へ入った直近の純挿入 (候補が判明する前に確定文字が
+## 届いた順序でも照合できるよう覚える。再発対策)。
+var _ime_complete_last_inserted := ""
+var _ime_complete_last_insert_pos := -1
+var _ime_complete_last_insert_msec := -100000
 ## テスト用に補完ガードの有効/無効を固定する
 ## (-1=実 OS 判定、0=無効、1=有効)。
 var _ime_complete_test_forced := -1
-const IME_COMPLETE_WINDOW_MS := 200
+const IME_COMPLETE_WINDOW_MS := 500
 const IME_COMPLETE_NEW_START_MS := 100
 
 
@@ -7464,6 +7490,37 @@ func _ime_complete_clear() -> void:
 	_ime_complete_matched_pos = -1
 
 
+func _ime_complete_arm(candidate: String, now: int,
+		new_started: bool) -> void:
+	## 候補を覚え、候補が判明する前に本文へ入っていた確定分
+	## (順序が入れ替わった形) とも照合する。
+	_ime_complete_candidate = candidate
+	_ime_complete_since_msec = now
+	_ime_complete_new_started = new_started
+	_ime_complete_matched_pos = -1
+	var last := _ime_complete_last_inserted
+	var last_pos := _ime_complete_last_insert_pos
+	var last_msec := _ime_complete_last_insert_msec
+	_ime_complete_last_inserted = ""
+	if now - last_msec > IME_COMPLETE_WINDOW_MS:
+		return
+	if last == candidate:
+		# 候補が全部届いていた (Enter 確定)。補わない。
+		_ime_complete_clear()
+	elif last == candidate.substr(0, candidate.length() - 1):
+		_ime_complete_matched_pos = last_pos
+		if new_started:
+			_ime_complete_schedule()
+	elif last.begins_with(candidate.substr(0, candidate.length() - 1)) \
+			and last.length() > candidate.length() - 1 \
+			and last.substr(candidate.length() - 1, 1) \
+				!= candidate.substr(candidate.length() - 1, 1):
+		# Missing-char commit and the following commit arrived
+		# as one coalesced text change.
+		_ime_complete_matched_pos = last_pos
+		_ime_complete_schedule()
+
+
 func _ime_complete_note_change(old_ime_text: String,
 		new_ime_text: String, now: int) -> void:
 	if not _ime_complete_active():
@@ -7471,10 +7528,7 @@ func _ime_complete_note_change(old_ime_text: String,
 	if old_ime_text.length() >= 2 and new_ime_text.is_empty():
 		# 候補が空になった。自動確定か Enter 確定か Esc 取消かは
 		# この時点では分からないので、候補だけ覚えておく。
-		_ime_complete_candidate = old_ime_text
-		_ime_complete_since_msec = now
-		_ime_complete_new_started = false
-		_ime_complete_matched_pos = -1
+		_ime_complete_arm(old_ime_text, now, false)
 	elif not _ime_complete_candidate.is_empty() \
 			and not _ime_complete_new_started \
 			and old_ime_text.is_empty() and not new_ime_text.is_empty():
@@ -7489,6 +7543,19 @@ func _ime_complete_note_change(old_ime_text: String,
 		if _ime_complete_matched_pos >= 0:
 			# 本文挿入が新しい変換開始の通知より先に届いていた。
 			_ime_complete_schedule()
+	elif old_ime_text.length() >= 2 and not new_ime_text.is_empty() \
+			and not old_ime_text.begins_with(new_ime_text) \
+			and not new_ime_text.begins_with(old_ime_text):
+		# 候補が空になる遷移を見逃し、次の変換文字列へ直接
+		# 移った形 (フレーム落ち・通知の合体)。変換そのもの
+		# (読み->漢字) でもここへ来るが、本文へ候補-末尾1文字
+		# が入らなければ補完は起きず、全部入れば照合で捨てる。
+		# 候補の縮小編集 (魔法->魔) は接頭辞なので除く。
+		_ime_complete_arm(old_ime_text, now, true)
+	elif not new_ime_text.is_empty():
+		# 読みの成長・候補の縮小編集など。候補形成より前の
+		# 本文挿入を後の照合へ持ち越さない。
+		_ime_complete_last_inserted = ""
 
 
 func _ime_complete_schedule() -> void:
@@ -7500,12 +7567,9 @@ func _ime_complete_schedule() -> void:
 
 func _ime_complete_check_text(old_text: String, new_text: String) -> void:
 	## 本文の変化が、自動確定で末尾1文字が落ちた形か照合する。
-	if _ime_complete_candidate.is_empty() or _ime_guard_restoring:
+	if _ime_guard_restoring:
 		return
 	var now := Time.get_ticks_msec()
-	if now - _ime_complete_since_msec > IME_COMPLETE_WINDOW_MS:
-		_ime_complete_clear()
-		return
 	# 共通の前後を除いた挿入分だけを見る。削除を伴う変化
 	# (選択の置き換え等) は対象外。
 	var prefix := 0
@@ -7522,10 +7586,45 @@ func _ime_complete_check_text(old_text: String, new_text: String) -> void:
 		old_text.length() - prefix - suffix)
 	var inserted := new_text.substr(prefix,
 		new_text.length() - prefix - suffix)
+	if removed.is_empty() and not inserted.is_empty():
+		_ime_complete_last_inserted = inserted
+		_ime_complete_last_insert_pos = prefix
+		_ime_complete_last_insert_msec = now
+	if _ime_complete_candidate.is_empty():
+		return
 	var candidate := _ime_complete_candidate
+	if _ime_complete_matched_pos >= 0:
+		# 候補-末尾1文字の挿入は照合済み。不足分そのものが
+		# 遅れて届いたら二重にしない。次の文字・句読点が
+		# 続けて入ったら自動確定の証拠として補う (新しい変換
+		# が始まらない句読点確定でも落とさない)。
+		if removed.is_empty() and not inserted.is_empty():
+			var missing := candidate.substr(candidate.length() - 1, 1)
+			if prefix == _ime_complete_matched_pos \
+					+ candidate.length() - 1 and inserted == missing:
+				_ime_complete_clear()
+			else:
+				_ime_complete_schedule()
+		else:
+			_ime_complete_clear()
+		return
+	if now - _ime_complete_since_msec > IME_COMPLETE_WINDOW_MS:
+		_ime_complete_clear()
+		return
 	if inserted == candidate:
 		# Enter 確定など、候補が全部届いた。
 		_ime_complete_clear()
+		return
+	if removed.is_empty() \
+			and inserted.begins_with(
+				candidate.substr(0, candidate.length() - 1)) \
+			and inserted.length() > candidate.length() - 1 \
+			and inserted.substr(candidate.length() - 1, 1) \
+				!= candidate.substr(candidate.length() - 1, 1):
+		# Candidate-minus-last-char and the following commit
+		# arrived as one coalesced text change.
+		_ime_complete_matched_pos = prefix
+		_ime_complete_schedule()
 		return
 	if not removed.is_empty() \
 			or inserted != candidate.substr(0, candidate.length() - 1):
@@ -7929,6 +8028,12 @@ func handle_key(key_event: InputEventKey) -> bool:
 	if input_box.has_focus():
 		if _try_talk_add_recall(code, shift, ctrl, alt, meta):
 			return true
+		return false
+	# チャット欄以外の入力欄 (ダイアログ等) にフォーカスがある間も
+	# 文字キーは入力に譲る (H を hi に戻す前提。打った文字で
+	# コマンドが誤爆しないように)。
+	var focus_owner := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+	if focus_owner is LineEdit or focus_owner is TextEdit or focus_owner is SpinBox:
 		return false
 	# (8)F1〜F7 は呪文、F8〜F12 は自由ショートカット。修飾キー無しの時だけ。
 	if not shift and not ctrl and not alt and not meta:

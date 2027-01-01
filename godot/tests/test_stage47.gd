@@ -31,7 +31,7 @@ const DISPATCH_KINDS := [
 	"say-all-tabs", "autosave-toggle", "log-save", "log-save-dir", "log-html-toggle",
 	"delete-filter-toggle", "image-window", "screenshot",
 	"scroll-toggle", "smooth-scroll-toggle", "automap-toggle", "automap-size-dialog", "automap-list", "disp-magic-toggle", "bgm-toggle", "se-toggle",
-	"master-magic-toggle", "open-config-folder", "update-check",
+	"master-magic-toggle", "open-config-folder", "update-check", "auto-update-toggle",
 	"about", "image-toggle", "ui-style-toggle", "map-align", "layout-to-all-tabs",
 	"v6-bag", "v6-trade", "v6-quests",
 ]
@@ -111,7 +111,7 @@ func _static_checks() -> void:
 		check(PhiKeys.key_send(code, true) == str(shift_expect[code]), "key_send shift: " + code)
 	check(PhiKeys.key_send("KeyT") == "", "key_send KeyT removed (Option+T toggle)")
 	check(PhiKeys.key_send("KeyT", true) == "", "key_send Shift+KeyT removed")
-	check(PhiKeys.key_send("KeyH") == "", "key_send KeyH removed (Option+H)")
+	check(PhiKeys.key_send("KeyH") == "hi", "key_send KeyH is hi (Alt+H kept)")
 	check(PhiKeys.key_send("Digit5", true) == "", "key_send Shift+Digit5 removed")
 	check(PhiKeys.move_input("Digit9", true) != null, "shift+9 is a shift-move now")
 	check(PhiKeys.move_input("Numpad9", true) != null, "shift+numpad9 is a shift-move now")

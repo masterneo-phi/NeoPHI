@@ -90,6 +90,37 @@ static func tag_spans(raw_text: String) -> Array:
 	return out
 
 
+static func inline_spans(raw_text: String) -> Array:
+	## ログ行内で画像にする範囲。/*img=*/ タグと、裸の画像 URL
+	## (Philly LogImageDisp: 看板の Metro_Map.png のような裸 URL も
+	## ログ画面に画像で出る)。裸 URL は拡張子が画像のものだけ。
+	var out := tag_spans(raw_text)
+	var re := RegEx.new()
+	re.compile("https?://[^\\s<>\"'()\\[\\]{}]+")
+	for m in re.search_all(raw_text):
+		var url := _trim_url_tail(m.get_string())
+		var start := m.get_start()
+		var inside := false
+		for span in out:
+			if start >= int(span["start"]) and start < int(span["end"]):
+				inside = true
+				break
+		if inside or not _is_image_url(url):
+			continue
+		out.append({"start": start, "end": start + url.length(),
+			"url": url, "width": 0, "height": 0})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["start"]) < int(b["start"]))
+	return out
+
+
+static func _is_image_url(url: String) -> bool:
+	var path := url.split("?")[0].split("#")[0].to_lower()
+	for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"]:
+		if path.ends_with(ext):
+			return true
+	return false
+
+
 static func decode_image(data: PackedByteArray) -> Image:
 	## 取得したバイト列を画像として読む。読めなければ null。
 	var img := Image.new()

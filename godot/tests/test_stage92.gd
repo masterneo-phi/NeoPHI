@@ -110,5 +110,47 @@ func _run() -> void:
 	tab.submit_input()
 	check(_queue().size() == before + 6, "s92 paste sends caret line only")
 	check(_queue()[before + 5] == "ぺーすと2", "s92 paste caret line content")
+	# 途中行の Enter でキャレットが最終行へ飛ばない
+	# (2027-01-01 実機報告)。次の行へ進み、Enter を続ければ
+	# 複数行を順に送れる。最終行を送ったら新しい空行へ進み、
+	# そこでの Enter は従来どおり再発言になる。
+	tab.input_box.text = "あ\nあ\nあ"
+	tab.input_box.set_caret_line(0)
+	tab.input_box.set_caret_column(1)
+	tab.submit_input()
+	check(tab.input_box.get_caret_line() == 1,
+		"s92 caret moves to next line, not last")
+	check(tab.input_box.get_caret_column() == 1,
+		"s92 caret column kept on next line")
+	tab.submit_input()
+	check(tab.input_box.get_caret_line() == 2,
+		"s92 caret advances line by line")
+	tab.submit_input()
+	check(_queue().size() == before + 9,
+		"s92 three lines sent in order")
+	check(tab.input_box.get_caret_line() == 3
+		and tab.input_box.get_caret_column() == 0,
+		"s92 caret on new empty line after last line")
+	tab.submit_input()
+	check(_queue().size() == before + 10,
+		"s92 resend from new empty line")
+	# 追加発言の先入れも、途中行の送信では末尾へ引っ張らない。
+	# 最終行まで送り切った時に初めて次の下書きへ入る。
+	tab.input_box.text = "x\ny\nz"
+	tab.set("_history_boundary", 0)
+	tab.set_talk_add("（定型）")
+	tab.input_box.set_caret_line(0)
+	tab.input_box.set_caret_column(1)
+	tab.submit_input()
+	check(tab.input_box.get_caret_line() == 1,
+		"s92 talkadd does not pull caret to end mid-lines")
+	check(tab.input_box.text == "x\ny\nz\n",
+		"s92 talkadd not prefilled mid-lines")
+	tab.input_box.set_caret_line(2)
+	tab.input_box.set_caret_column(1)
+	tab.submit_input()
+	check(tab.input_box.text == "x\ny\nz\n（定型）",
+		"s92 talkadd prefilled after last line")
+	tab.set_talk_add("")
 	print("test_stage92: ", _checks, " checks, ", _failures, " failures")
 	quit(1 if _failures > 0 else 0)
