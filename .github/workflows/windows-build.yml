@@ -1,0 +1,70 @@
+name: Windows build (SignPath artifact)
+
+# Builds only the Windows executable + data pack from this repository.
+# Third-party graphics/sound assets are not in this repository; they are
+# obtained at runtime through the client's update-download (unew) feature
+# or from the full distribution package. Only NeoPHI.exe is code-signed.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot 4.7.2 and export templates
+        shell: pwsh
+        run: |
+          $ver = "4.7.2-stable"
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/$ver/Godot_v${ver}_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath godot-bin
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/$ver/Godot_v${ver}_export_templates.tpz" -OutFile templates.tpz
+          $tplDir = "$env:APPDATA\Godot\export_templates\4.7.2.stable"
+          New-Item -ItemType Directory -Force $tplDir | Out-Null
+          Expand-Archive templates.tpz -DestinationPath templates-tmp
+          Copy-Item templates-tmp\templates\* $tplDir -Recurse -Force
+
+      - name: Exclude soundfont from signed pack (fetched via update download)
+        shell: pwsh
+        run: |
+          $preset = "godot/export_presets.cfg"
+          $text = Get-Content $preset -Raw
+          $text = $text -replace 'include_filter="\*\.sf2"', 'include_filter=""'
+          Set-Content $preset $text -NoNewline
+
+      - name: Import project
+        shell: pwsh
+        run: |
+          $godot = Get-ChildItem godot-bin -Recurse -Filter "Godot*_console.exe" | Select-Object -First 1
+          if (-not $godot) { $godot = Get-ChildItem godot-bin -Recurse -Filter "Godot*.exe" | Select-Object -First 1 }
+          & $godot.FullName --headless --path godot --import
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Export Windows Desktop
+        shell: pwsh
+        run: |
+          $godot = Get-ChildItem godot-bin -Recurse -Filter "Godot*_console.exe" | Select-Object -First 1
+          if (-not $godot) { $godot = Get-ChildItem godot-bin -Recurse -Filter "Godot*.exe" | Select-Object -First 1 }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $godot.FullName --headless --path godot --export-release "Windows Desktop" "$PWD\dist\NeoPHI.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+          if (-not (Test-Path dist/NeoPHI.exe)) { throw "NeoPHI.exe was not produced" }
+          if (-not (Test-Path dist/NeoPHI.pck)) { throw "NeoPHI.pck was not produced" }
+
+      - name: Upload unsigned artifact for SignPath
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeoPHI-windows-unsigned
+          path: |
+            dist/NeoPHI.exe
+            dist/NeoPHI.pck
+          if-no-files-found: error
