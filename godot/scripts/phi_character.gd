@@ -528,6 +528,11 @@ var _last_command := ""
 var _history_boundary := 0
 ## 追加発言(TalkAdd)。実行中だけの保持で、保存はしない。
 var _talk_add := ""
+## 追加発言を下書きへ先入れした直後の全文。Enter 長押しの
+## 繰り返しでは、この先入れ分だけの行を送らない (送るたびに
+## 先入れし直されて末尾で連発するため)。手で編集すれば
+## 全文が変わるので、通常の送信は妨げない。
+var _talk_add_prefill_snapshot := ""
 var _tag_popup: PopupMenu = null
 var _tag_next_id := 0
 var _copy_popup: PopupMenu = null
@@ -938,6 +943,7 @@ func _fill_draft_with_talk_add() -> void:
 		input_box.text += "\n"
 		_history_boundary = input_box.text.length()
 	input_box.text += _talk_add
+	_talk_add_prefill_snapshot = input_box.text
 	var last := maxi(input_box.get_line_count() - 1, 0)
 	input_box.set_caret_line(last, true, true, 0, false)
 	input_box.set_caret_column(input_box.get_line(last).length())
@@ -6779,7 +6785,7 @@ func confirm_loud_all() -> void:
 
 # -- 入力欄の送信と履歴 ------------------------------------------------------
 
-func submit_input(party: bool = false) -> void:
+func submit_input(party: bool = false, repeat: bool = false) -> void:
 	## Enter を押した行 (キャレットのある行) だけを発言として
 	## 送る。履歴の行でも下書きの行でも、その行だけが対象で、
 	## 他の行は送られない (2026-11-23 ユーザー決定。以前は
@@ -6788,6 +6794,19 @@ func submit_input(party: bool = false) -> void:
 	_history_boundary = PhiInputHistory.clamp_boundary(input_box.text, _history_boundary)
 	var caret_line := input_box.get_caret_line()
 	var line := PhiInputHistory.line_at(input_box.text, caret_line)
+	if repeat and not _talk_add.is_empty() \
+			and line == _talk_add \
+			and caret_line == input_box.get_line_count() - 1 \
+			and input_box.text == _talk_add_prefill_snapshot:
+		# Enter 長押しの繰り返しでは、追加発言の先入れ分だけを
+		# 送らない。送信のたびに先入れし直されるため、末尾で
+		# 同じ文が連発してしまう。押し直し (repeat でない
+		# Enter) では従来どおり送れる。
+		return
+	if not _loud_pending.is_empty():
+		# 大声の確認待ちの間は、長押しの繰り返しでも押し直し
+		# でも次の行を積まない (確認ダイアログの連発防止)。
+		return
 	if line.is_empty():
 		# 空の行では送らない。最終行 (新しい下書きの行) が空の
 		# Enter も、直前に送った行の再発言にはしない
@@ -8255,6 +8274,15 @@ func handle_key(key_event: InputEventKey) -> bool:
 			# 修飾キー無し・Shift・Ctrl の Enter はどれも決定
 			# (Philly の KeyBindListMode の OK)。
 			_send_list_selected()
+			return true
+		# 入力欄にもリストにも用が無い Enter は、GUI の
+		# フォーカス先が無い時だけここで止める。止めないと
+		# フォーカス先のコントロールへ抜けて、長押しの
+		# 繰り返しで再発火し得る。ダイアログ等のボタンに
+		# フォーカスがある時は従来どおり GUI に任せる。
+		var enter_owner := get_viewport().gui_get_focus_owner() \
+			if get_viewport() != null else null
+		if enter_owner == null:
 			return true
 	# Ctrl+C は、入力欄にフォーカスが無ければログの選択を写す。
 	if ctrl and not shift and not alt and code == "KeyC" and not input_box.has_focus():

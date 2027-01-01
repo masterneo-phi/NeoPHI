@@ -154,5 +154,55 @@ func _run() -> void:
 	check(tab.input_box.text == "x\ny\nz\n（定型）",
 		"s92 talkadd prefilled after last line")
 	tab.set_talk_add("")
+	# Enter 長押し (OS リピート) で複数行を順に送り、末尾の
+	# 空行では止まる (2027-01-02 実機報告)。echo が TextEdit
+	# へ抜けて空行を挿入しないことも見る。
+	tab.input_box.grab_focus()
+	await process_frame
+	tab.input_box.text = "ながおし1\nながおし2\nながおし3"
+	tab.input_box.set_caret_line(0)
+	tab.input_box.set_caret_column(0)
+	var hold_before := _queue().size()
+	for i in range(8):
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_ENTER
+		ev.physical_keycode = KEY_ENTER
+		ev.pressed = true
+		ev.echo = i > 0
+		root.push_input(ev)
+		await process_frame
+	check(_queue().size() == hold_before + 3,
+		"s92 enter hold sends pasted lines once each")
+	check(_queue()[hold_before] == "ながおし1" \
+		and _queue()[hold_before + 1] == "ながおし2" \
+		and _queue()[hold_before + 2] == "ながおし3",
+		"s92 enter hold order")
+	check(tab.input_box.text == "ながおし1\nながおし2\nながおし3\n",
+		"s92 enter hold inserts no blank lines")
+	# 追加発言の先入れ分は長押しの繰り返しでは送らず、
+	# 押し直しでは送れる (先入れし直しの連発防止)。
+	tab.set_talk_add("（定型）")
+	tab.input_box.set_caret_line(tab.input_box.get_line_count() - 1)
+	var talk_before := _queue().size()
+	for i in range(4):
+		var ev2 := InputEventKey.new()
+		ev2.keycode = KEY_ENTER
+		ev2.physical_keycode = KEY_ENTER
+		ev2.pressed = true
+		ev2.echo = true
+		root.push_input(ev2)
+		await process_frame
+	check(_queue().size() == talk_before,
+		"s92 enter repeat does not send talk-add prefill")
+	var ev3 := InputEventKey.new()
+	ev3.keycode = KEY_ENTER
+	ev3.physical_keycode = KEY_ENTER
+	ev3.pressed = true
+	root.push_input(ev3)
+	await process_frame
+	check(_queue().size() == talk_before + 1 \
+		and _queue()[talk_before] == "（定型）",
+		"s92 fresh enter sends talk-add prefill")
+	tab.set_talk_add("")
 	print("test_stage92: ", _checks, " checks, ", _failures, " failures")
 	quit(1 if _failures > 0 else 0)

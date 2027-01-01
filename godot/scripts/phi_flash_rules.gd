@@ -13,9 +13,13 @@ extends RefCounted
 ## PhiLogFilter をそのまま使う。ファイルが無ければ空
 ## (既定パターンは持たない)。
 ##
-## ファイル指定が無くても、窓が前面でない時は、裏タブに
-## 来た行と重要行 (priv・パーティ・他人の発言) で点滅する。
-## 前面のアクティブタブの通常ログでは点滅しない。
+## ファイル指定が無くても、窓が前面でない時は、タブや
+## 発言の種類で絞らず、受信した行は基本全部点滅する
+## (2027-01-02 ユーザー指示「ベースで全部フラッシュ」)。
+## 除外したい行は NotFlashRegexp.ini で指定する。窓が
+## 前面の時は通常行では点滅しない (FlashRegexp 合致と
+## SoundFile 空ファイル名の明示指定だけは前面でも点滅)。
+## 空行だけは点滅させない。
 ## 連続で呼んでも煩くならないよう、実際に点滅させた時刻
 ## から THROTTLE_MSEC の間は次の点滅を抑える (その間に
 ## 来た行は、既に点滅している窓への追加なので失われない)。
@@ -61,17 +65,18 @@ func matches_not_flash(line: String) -> bool:
 
 
 func should_flash(line: String, window_focused: bool,
-		background_tab: bool, important: bool) -> bool:
+		_background_tab: bool, _important: bool) -> bool:
 	## スロットルを除いた判定。NotFlash が最優先で、次に
-	## FlashRegexp (前面でも点滅)、最後に「前面でない時の
-	## 裏タブ / 重要行」。
+	## FlashRegexp (前面でも点滅)、それ以外は窓が前面で
+	## ない時に全部点滅する。裏タブか重要行かは判定に
+	## 使わない (呼び出し側の互換のため引数は残す)。
+	if line.strip_edges().is_empty():
+		return false
 	if matches_not_flash(line):
 		return false
 	if matches_flash(line):
 		return true
-	if window_focused:
-		return false
-	return background_tab or important
+	return not window_focused
 
 
 func should_flash_priv(line: String, window_focused: bool) -> bool:

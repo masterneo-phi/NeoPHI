@@ -147,17 +147,35 @@ func _run() -> void:
 			"flash word flashes even when focused")
 	check(not rules.should_flash("DM > 合図ワード", false, true, true),
 			"not-flash beats flash word")
-	# 既定: 前面でない時の裏タブ・重要行だけ。
+	# 既定: 窓が前面でない時はタブ・種類で絞らず全部点滅
+	# (2027-01-02「ベースで全部フラッシュ」)。
 	check(rules.should_flash("通常行", false, true, false),
 			"background tab line flashes when unfocused")
 	check(rules.should_flash("発言", false, false, true),
 			"important line flashes when unfocused")
-	check(not rules.should_flash("通常行", false, false, false),
-			"active tab normal line does not flash")
+	check(rules.should_flash("通常行", false, false, false),
+			"active tab normal line flashes when unfocused")
+	check(rules.should_flash("Bot > こんにちは", false, false, false),
+			"bot line flashes when unfocused")
+	check(not rules.should_flash("通常行", true, false, false),
+			"active tab normal line does not flash when focused")
 	check(not rules.should_flash("発言", true, true, true),
 			"focused window normal rule does not flash")
+	check(not rules.should_flash("", false, false, false),
+			"empty line does not flash")
 	check(not rules.should_flash("DM > 攻撃した", false, true, false),
 			"not-flash suppresses background flash")
+	check(not rules.should_flash("DM > 攻撃した", false, false, false),
+			"not-flash suppresses base flash")
+	# 設定ファイル無しでも前面でない時は全部点滅する。
+	var bare_rules := PhiFlashRules.new()
+	bare_rules.load_texts("", "")
+	check(bare_rules.should_flash("DM > アイテムがありません",
+			false, false, false),
+			"no config files still flashes when unfocused")
+	check(not bare_rules.should_flash("DM > アイテムがありません",
+			true, false, false),
+			"no config files no flash when focused")
 	# priv 既存判定 (前面でない時だけ) + NotFlash 除外。
 	check(rules.should_flash_priv("[A] > hi", false), "priv flashes unfocused")
 	check(not rules.should_flash_priv("[A] > hi", true),
@@ -327,18 +345,30 @@ func _run() -> void:
 	check(int(main_rules.get("_last_flash_msec")) == -1,
 			"main not-flash suppresses")
 	# 前面判定は実窓 (DisplayServer) で、GUI フォーカスではない。
-	# 窓が裏なら重要行で点滅し、前面なら通常判定では点滅しない
+	# 窓が裏なら通常行でも点滅し (ベースで全部)、前面なら
+	# 通常判定では点滅しない
 	# (2027-01-01 実機報告: has_focus で常時前面扱いだった)。
 	main.set("_flash_focus_override", 0)
 	main_rules.reset_throttle()
 	main.call("_on_tab_attention_line", "他人の発言", true, tab)
 	check(int(main_rules.get("_last_flash_msec")) >= 0,
 			"main important line flashes when window unfocused")
+	main_rules.reset_throttle()
+	main.call("_on_tab_attention_line", "Bot > 通常の行", false, tab)
+	check(int(main_rules.get("_last_flash_msec")) >= 0,
+			"main normal line flashes when window unfocused")
+	main_rules.reset_throttle()
+	main.call("_on_tab_attention_line", "DM > 通常の行", false, tab)
+	check(int(main_rules.get("_last_flash_msec")) == -1,
+			"main not-flash suppresses base flash")
 	main.set("_flash_focus_override", 1)
 	main_rules.reset_throttle()
 	main.call("_on_tab_attention_line", "他人の発言", true, tab)
 	check(int(main_rules.get("_last_flash_msec")) == -1,
 			"main important line no flash when window focused")
+	main.call("_on_tab_attention_line", "Bot > 通常の行", false, tab)
+	check(int(main_rules.get("_last_flash_msec")) == -1,
+			"main normal line no flash when window focused")
 	main.call("_on_tab_attention_line", "合図ワード", false, tab)
 	check(int(main_rules.get("_last_flash_msec")) >= 0,
 			"main flash word flashes even when focused")

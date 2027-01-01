@@ -2451,8 +2451,8 @@ func _request_attention(decision: bool) -> void:
 func _on_tab_attention_line(line: String, important: bool,
 		tab: PhiCharacter) -> void:
 	## 受信行ごとの点滅判定 (第177段)。NotFlashRegexp が
-	## 最優先、FlashRegexp は前面でも点滅、それ以外は
-	## 「前面でない時の裏タブ・重要行」だけ。
+	## 最優先、FlashRegexp は前面でも点滅、それ以外は窓が
+	## 前面でない時に全部点滅する (ベースで全部)。
 	_request_attention(_flash_rules.should_flash(line,
 			_window_in_front(), tab != _active_tab(), important))
 
@@ -4616,8 +4616,24 @@ func _input(event: InputEvent) -> void:
 			t.release_held_move(key_event)
 		return
 	# (2)OS のキー繰り返しは無視する。繰り返しは地図の到着で刻む。
+	# ただし Enter だけは例外で、複数行を貼って長押しで順に
+	# 発言する使い方のため、入力欄フォーカス時は繰り返しでも
+	# 次の行を送る (空行・追加発言の先入れ分では submit_input
+	# 側で止まる)。扱った Enter は handled にして、TextEdit の
+	# 空行挿入やフォーカス先コントロールの再発火へ抜けさせ
+	# ない (2027-01-02 実機報告: 長押しで「アイテムがありま
+	# せん」が連発)。Shift+Enter の改行繰り返しは従来どおり
+	# TextEdit に任せる。
 	if key_event.echo:
 		_trace_key_event(tab, key_event, "KEYECHO")
+		var echo_enter := key_event.keycode == KEY_ENTER \
+			or key_event.keycode == KEY_KP_ENTER \
+			or key_event.physical_keycode == KEY_ENTER \
+			or key_event.physical_keycode == KEY_KP_ENTER
+		if echo_enter and not key_event.shift_pressed:
+			if not tab.ime_composing() and tab.input_box.has_focus():
+				tab.submit_input(key_event.ctrl_pressed, true)
+			get_viewport().set_input_as_handled()
 		return
 	var code := PhiKeys.code_name_for(key_event.keycode, key_event.physical_keycode, key_event.unicode)
 	# 送受信トレースが有効なら、届いたキーも記録する (第85段、
