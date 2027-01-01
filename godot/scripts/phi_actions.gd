@@ -119,7 +119,7 @@ const ACTIONS := {
 	"LogSave": {"caption": "ログを保存", "hint": "今表示しているログをファイルに保存する", "kind": "log-save"},
 	"LogSaveDir": {"caption": "ログの保存先...", "hint": "ログフォルダを指定する (保存場所が「ログフォルダ」の時に使う)", "kind": "log-save-dir"},
 	"LogSavePlaceLog": {"caption": "ログ保存場所: ログフォルダ", "hint": "ログを「ログの保存先...」のフォルダへ保存する (既定)", "kind": "log-save-place", "place": "log"},
-	"LogSavePlaceChara": {"caption": "ログ保存場所: キャラフォルダ", "hint": "ログをキャラフォルダ (.phirc のある場所) の中へ保存する。特定できないキャラはログフォルダへ保存する", "kind": "log-save-place", "place": "chara"},
+	"LogSavePlaceChara": {"caption": "ログ保存場所: キャラフォルダ", "hint": "ログをキャラフォルダ (.phirc のある場所) の中の logs フォルダへ保存する。特定できないキャラはログフォルダへ保存する", "kind": "log-save-place", "place": "chara"},
 	"LogSaveHtml": {"caption": "ログをHTMLで保存", "hint": "ログの保存形式を HTML にする (外すとテキスト形式)", "kind": "log-html-toggle"},
 	"LogDeleteFilter": {"caption": "削除フィルタ", "hint": "LogDeleteRegexp.ini の正規表現に合う行をログに表示せず、保存もしない (設定フォルダに置く。ツール→設定フォルダを開く)", "kind": "delete-filter-toggle"},
 	"ImageWindow": {"caption": "画像一覧", "hint": "ログ中の画像参照の一覧を開く(選ぶと取得して表示)", "kind": "image-window"},

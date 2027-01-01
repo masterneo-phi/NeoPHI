@@ -86,6 +86,19 @@ func _run() -> void:
 	check(_names(PhiAppraisal.sort_entries(base, PhiAppraisal.KIND_MAGIC, "name"))
 			== ["a", "bb", "ccc", "dd"], "sort by name")
 	check(_names(base) == ["a", "bb", "ccc", "dd"], "sort does not mutate input")
+	# 世界ソートは世界名だけを見る。同世界でエリア名が逆順でも
+	# エリアで並び替えず、元の並び (安定ソート) が残る。
+	var same_world: Array = [
+		_magic("m1", "fire", "e", "SameWorld", "zzz-area", "2026-01-01"),
+		_magic("m2", "fire", "e", "SameWorld", "aaa-area", "2026-01-02"),
+		_magic("m3", "fire", "e", "AWorld", "zzz-area", "2026-01-03"),
+	]
+	check(_names(PhiAppraisal.sort_entries(same_world,
+			PhiAppraisal.KIND_MAGIC, "world")) == ["m3", "m1", "m2"],
+			"magic world sort ignores area name")
+	check(_names(PhiAppraisal.sort_entries(same_world,
+			PhiAppraisal.KIND_ITEM, "world")) == ["m3", "m1", "m2"],
+			"item world sort ignores area name")
 	# アイテム側も属性 (Fn) / 効果 (Effect) で並ぶ。
 	var items: Array = [
 		{"id": "1", "name": "sword", "date": "", "world": "", "area": "", "note": "",
@@ -161,6 +174,25 @@ func _run() -> void:
 	check(rules.try_flash(true, 10000 + PhiFlashRules.THROTTLE_MSEC),
 			"throttle passes after interval")
 	check(not rules.try_flash(false, 99999), "throttle false decision")
+
+	# 同梱見本 (samples/Config/、配布 zip では Config/ へ入る)。
+	# 見本のままでは通常の行に合わず、既定の点滅を変えない。
+	# 設定フォルダ側が優先される案内が1行目にある。
+	for sample_name in ["FlashRegexp.ini", "NotFlashRegexp.ini"]:
+		var sample_text := FileAccess.get_file_as_string(
+				"res://samples/Config/" + sample_name)
+		check(not sample_text.is_empty(), "sample exists " + sample_name)
+		check(sample_text.split("\n")[0].contains("設定フォルダ"),
+				"sample guidance " + sample_name)
+		var sample_rules := PhiFlashRules.new()
+		sample_rules.load_texts(sample_text, sample_text)
+		check(sample_rules.flash_pattern_count() == 1
+				and sample_rules.not_flash_pattern_count() == 1,
+				"sample one pattern " + sample_name)
+		check(not sample_rules.matches_flash("DM > 攻撃した")
+				and not sample_rules.matches_flash("誰かの発言")
+				and not sample_rules.matches_not_flash("DM > 攻撃した"),
+				"sample inert " + sample_name)
 
 	# -- 4. ログ削除フィルタ (実装済み確認) ------------------------------
 	var filter := PhiLogFilter.new()
@@ -294,6 +326,23 @@ func _run() -> void:
 	main.call("_on_tab_attention_line", "DM > 合図ワード", false, tab)
 	check(int(main_rules.get("_last_flash_msec")) == -1,
 			"main not-flash suppresses")
+	# 前面判定は実窓 (DisplayServer) で、GUI フォーカスではない。
+	# 窓が裏なら重要行で点滅し、前面なら通常判定では点滅しない
+	# (2027-01-01 実機報告: has_focus で常時前面扱いだった)。
+	main.set("_flash_focus_override", 0)
+	main_rules.reset_throttle()
+	main.call("_on_tab_attention_line", "他人の発言", true, tab)
+	check(int(main_rules.get("_last_flash_msec")) >= 0,
+			"main important line flashes when window unfocused")
+	main.set("_flash_focus_override", 1)
+	main_rules.reset_throttle()
+	main.call("_on_tab_attention_line", "他人の発言", true, tab)
+	check(int(main_rules.get("_last_flash_msec")) == -1,
+			"main important line no flash when window focused")
+	main.call("_on_tab_attention_line", "合図ワード", false, tab)
+	check(int(main_rules.get("_last_flash_msec")) >= 0,
+			"main flash word flashes even when focused")
+	main.set("_flash_focus_override", -1)
 	# ログ保存場所: キャラフォルダ / フォールバック。
 	config.log_save_html = false
 	config.log_save_dir = "user://stage177_logs"
@@ -302,31 +351,31 @@ func _run() -> void:
 	check(tab.effective_log_dir() == "user://stage177_logs",
 			"effective dir log folder")
 	config.log_save_place = "chara"
-	check(tab.effective_log_dir() == "user://stage177_chara",
-			"effective dir chara folder")
+	check(tab.effective_log_dir() == "user://stage177_chara/logs",
+			"effective dir chara folder logs")
 	tab.chara_folder = ""
 	check(tab.effective_log_dir() == "user://stage177_logs",
 			"effective dir fallback")
-	# 手動保存がキャラフォルダへ入る。
+	# 手動保存がキャラフォルダの logs へ入る (logs は自動作成)。
 	tab.chara_folder = "user://stage177_chara"
 	tab.log_message("log", "stage177 manual line")
 	var saved_path: String = tab.save_log_buffer()
-	check(saved_path.begins_with("user://stage177_chara/"),
-			"manual save into chara folder")
+	check(saved_path.begins_with("user://stage177_chara/logs/"),
+			"manual save into chara folder logs")
 	check(FileAccess.file_exists(saved_path), "manual save file exists")
-	# 自動保存もキャラフォルダへ入る。
+	# 自動保存もキャラフォルダの logs へ入る。
 	config.log_auto_save = true
 	tab.log_message("log", "stage177 autosave line")
 	tab.call("_flush_log_save")
 	var found_autosave := false
-	var chara_dir := DirAccess.open("user://stage177_chara")
+	var chara_dir := DirAccess.open("user://stage177_chara/logs")
 	if chara_dir != null:
 		for name in chara_dir.get_files():
 			var text := FileAccess.get_file_as_string(
-					"user://stage177_chara".path_join(name))
+					"user://stage177_chara/logs".path_join(name))
 			if text.contains("stage177 autosave line"):
 				found_autosave = true
-	check(found_autosave, "autosave into chara folder")
+	check(found_autosave, "autosave into chara folder logs")
 	config.log_auto_save = false
 	# 削除フィルタに合う行は記録にも保存にも残らない。
 	var main_filter := PhiLogFilter.new()

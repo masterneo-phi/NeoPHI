@@ -217,6 +217,8 @@ var _log_filter: PhiLogFilter = null
 ## タスクバー点滅の判定 (第177段、FlashRegexp.ini /
 ## NotFlashRegexp.ini)。
 var _flash_rules := PhiFlashRules.new()
+## テスト用: -1 自動、0 前面でない、1 前面。
+var _flash_focus_override := -1
 var _tag_tree := {}
 var _master_magic_data := {}
 var _master_magic_items := {}
@@ -2430,6 +2432,16 @@ func _on_tab_users_changed(tab: PhiCharacter) -> void:
 		_refresh_priv_window_for_active_tab()
 
 
+func _window_in_front() -> bool:
+	## 窓そのものが前面か。_window_in_front() は GUI の
+	## フォーカス所有者の有無で、入力欄等にフォーカスが残って
+	## いると窓が裏でも真になり、点滅が一切起きなかった
+	## (2027-01-01 実機報告)。実窓の判定はこちら。
+	if _flash_focus_override >= 0:
+		return _flash_focus_override == 1
+	return DisplayServer.window_is_focused()
+
+
 func _request_attention(decision: bool) -> void:
 	## スロットルを通してタスクバー / Dock を点滅させる。
 	if _flash_rules.try_flash(decision, Time.get_ticks_msec()):
@@ -2442,7 +2454,7 @@ func _on_tab_attention_line(line: String, important: bool,
 	## 最優先、FlashRegexp は前面でも点滅、それ以外は
 	## 「前面でない時の裏タブ・重要行」だけ。
 	_request_attention(_flash_rules.should_flash(line,
-			get_window().has_focus(), tab != _active_tab(), important))
+			_window_in_front(), tab != _active_tab(), important))
 
 
 func _on_sound_flash_line(line: String) -> void:
@@ -2456,7 +2468,7 @@ func _on_tab_priv_received(plain: String, tab: PhiCharacter) -> void:
 	## アプリの窓が前面でない時は、タスクバー (Dock) の点滅で
 	## 知らせる (従来どおり。NotFlashRegexp に合う行だけ除く)。
 	_request_attention(_flash_rules.should_flash_priv(plain,
-			get_window().has_focus()))
+			_window_in_front()))
 	if tab != _active_tab():
 		return
 	if _priv_window != null and _priv_window.visible:

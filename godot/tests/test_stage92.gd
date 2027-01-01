@@ -1,6 +1,6 @@
 extends SceneTree
-## 第92段のテスト: 再発言と行単位の送信。最終行が空の Enter で
-## 直前に送った行が再発言でき、履歴を消すと再発言しない。
+## 第92段のテスト: 行単位の送信。空行の Enter では直前に
+## 送った行を再発言しない (2027-01-01 実機報告)。
 ## 送信はキャレットのある行だけが対象 (2026-11-23 ユーザー
 ## 決定): 履歴の行でも、書き換えた行でも、貼った複数行でも、
 ## その行だけが送られ、他の行は送られない。
@@ -49,25 +49,23 @@ func _run() -> void:
 	tab.submit_input()
 	check(_queue().size() == 1, "s92 first speech queued")
 	var first: Variant = _queue()[0]
-	# 下書きが空のまま Enter → 同じ文が再発言される。
+	# 下書きが空のまま Enter → 何も送られない (再発言しない)。
 	tab.submit_input()
-	check(_queue().size() == 2, "s92 resend queued")
-	check(_queue()[1] == first, "s92 resend is the same line")
-	# 何度でも再発言できる。
+	check(_queue().size() == 1, "s92 empty enter does not resend")
 	tab.submit_input()
-	check(_queue().size() == 3, "s92 resend again")
-	# 再発言の後も、続けて打った文はその行として送れる。
+	check(_queue().size() == 1, "s92 empty enter again does not resend")
+	# 空 Enter の後も、続けて打った文はその行として送れる。
 	tab.input_box.text = tab.input_box.text + "つづきです"
 	tab.input_box.set_caret_line(1)
 	tab.input_box.set_caret_column(5)
 	tab.submit_input()
-	check(_queue().size() == 4, "s92 draft after resend queued")
-	check(_queue()[3] != first, "s92 draft after resend is new text")
+	check(_queue().size() == 2, "s92 draft after empty enter queued")
+	check(_queue()[1] != first, "s92 draft after empty enter is new text")
 	# 送った文を書き換えると、書き換えた文が送られる
 	# (再発言にはならない)。
 	tab.input_box.text = "かきかえた文"
 	tab.submit_input()
-	check(_queue().size() == 5, "s92 edited history queued as draft")
+	check(_queue().size() == 3, "s92 edited history queued as draft")
 	# 履歴を消すと、再発言はしない。
 	tab.clear_input_history()
 	var before := _queue().size()
@@ -99,10 +97,14 @@ func _run() -> void:
 	tab.submit_input()
 	check(_queue().size() == before + 4, "s92 edited line sends one only")
 	check(_queue()[before + 3] == "にぎょう目・改", "s92 edited line content")
-	# 再発言の対象は、最後に送った行そのもの (複数行の塊ではない)。
+	# 送った直後の空行 Enter では再発言しない。同じ文を送る
+	# 時は履歴のその行にキャレットを置いて Enter する。
 	tab.submit_input()
-	check(_queue().size() == before + 5, "s92 resend after edit queued")
-	check(_queue()[before + 4] == "にぎょう目・改", "s92 resend is last sent line")
+	check(_queue().size() == before + 4, "s92 empty enter after edit no resend")
+	tab.input_box.set_caret_line(1)
+	tab.submit_input()
+	check(_queue().size() == before + 5, "s92 history line enter resends")
+	check(_queue()[before + 4] == "にぎょう目・改", "s92 history line content again")
 	# 複数行を貼っても、Enter はキャレット行だけを送る。
 	tab.input_box.text = "ぺーすと1\nぺーすと2\nぺーすと3"
 	tab.input_box.set_caret_line(1)
@@ -113,7 +115,7 @@ func _run() -> void:
 	# 途中行の Enter でキャレットが最終行へ飛ばない
 	# (2027-01-01 実機報告)。次の行へ進み、Enter を続ければ
 	# 複数行を順に送れる。最終行を送ったら新しい空行へ進み、
-	# そこでの Enter は従来どおり再発言になる。
+	# そこでの Enter では再発言しない。
 	tab.input_box.text = "あ\nあ\nあ"
 	tab.input_box.set_caret_line(0)
 	tab.input_box.set_caret_column(1)
@@ -132,8 +134,8 @@ func _run() -> void:
 		and tab.input_box.get_caret_column() == 0,
 		"s92 caret on new empty line after last line")
 	tab.submit_input()
-	check(_queue().size() == before + 10,
-		"s92 resend from new empty line")
+	check(_queue().size() == before + 9,
+		"s92 no resend from new empty line")
 	# 追加発言の先入れも、途中行の送信では末尾へ引っ張らない。
 	# 最終行まで送り切った時に初めて次の下書きへ入る。
 	tab.input_box.text = "x\ny\nz"

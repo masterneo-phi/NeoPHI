@@ -43,7 +43,8 @@ extends RefCounted
 ##   on/off が無いが、NeoPHI では切り替えられるようにした)。
 ## [Log] LogSavePlace … ログの保存場所の選び方 (第177段)。
 ##   "log" は LogSaveDir のフォルダ、"chara" はキャラフォルダ
-##   (.phirc のある <表示名>.chara) の中。キャラフォルダが
+##   (.phirc のある <表示名>.chara) の中の logs フォルダ。
+##   キャラフォルダが
 ##   特定できないキャラは "log" へフォールバックする。
 ## [Sound] SoundUrlPlay … ログ行の /*snd=URL*/ タグと
 ##   SoundFile.ini の URL をダウンロードして再生するか
@@ -224,7 +225,7 @@ var log_image_disp := true
 ## 自動保存の保存先フォルダ(Philly の Logs/ 相当)。
 var log_save_dir := PhiLogFile.DEFAULT_DIR
 ## ログの保存場所の選び方。"log" (既定、従来どおり
-## log_save_dir) か "chara" (キャラフォルダの中)。
+## log_save_dir) か "chara" (キャラフォルダの中の logs)。
 var log_save_place := "log"
 ## HTML で保存するか(Philly LogSaveHtml。off ならテキスト)。
 var log_save_html := true

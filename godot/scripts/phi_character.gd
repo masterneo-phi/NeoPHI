@@ -526,9 +526,6 @@ const FLOAT_RESIZE_GRIP := 18.0
 var _toolbar_auto_home := false
 var _last_command := ""
 var _history_boundary := 0
-## 直前に送った行 (入力欄に打ったままの形、1行だけ)。
-## 最終行が空の Enter で、その行を再発言する。
-var _last_sent_text := ""
 ## 追加発言(TalkAdd)。実行中だけの保持で、保存はしない。
 var _talk_add := ""
 var _tag_popup: PopupMenu = null
@@ -568,10 +565,12 @@ func setup(p_assets: GameAssets, p_config: PhiConfig, p_font: Font, p_bold_font:
 func effective_log_dir() -> String:
 	## ログの保存先 (自動保存・手動保存共通、第177段)。
 	## 保存場所が「キャラフォルダ」でフォルダが特定できて
-	## いればそこ、それ以外はログフォルダ (LogSaveDir)。
+	## いればその中の logs フォルダ (<表示名>.chara/logs)、
+	## それ以外はログフォルダ (LogSaveDir) へフォールバック。
+	## logs フォルダは保存時に作られる (PhiLogFile 側)。
 	if _config != null and _config.log_save_place == "chara" \
 			and not chara_folder.is_empty():
-		return chara_folder
+		return chara_folder.path_join("logs")
 	return _config.log_save_dir if _config != null else PhiLogFile.DEFAULT_DIR
 
 
@@ -6790,14 +6789,12 @@ func submit_input(party: bool = false) -> void:
 	var caret_line := input_box.get_caret_line()
 	var line := PhiInputHistory.line_at(input_box.text, caret_line)
 	if line.is_empty():
-		# 空の行では送らない。ただし最終行 (新しい下書きの行)
-		# が空の Enter は、直前に送った行の再発言にする。
-		# 途中の空行はそのまま何もしない。
-		if caret_line < input_box.get_line_count() - 1:
-			return
-		line = _resendable_text()
-		if line.is_empty():
-			return
+		# 空の行では送らない。最終行 (新しい下書きの行) が空の
+		# Enter も、直前に送った行の再発言にはしない
+		# (2027-01-01 実機報告: 発言後の Enter で前回の発言が
+		# 繰り返し送られてしまう)。同じ文をもう一度送る時は、
+		# 履歴のその行にキャレットを置いて Enter する。
+		return
 	# 送信してもフォーカスは入力欄に残す (第89段、Philly と
 	# 同じ)。連続して発言できるのが本来の姿で、移動モードへ
 	# 戻るのは Esc / Tab / 地図クリックの役割。
@@ -6827,24 +6824,16 @@ func _send_speech_text(text: String, party: bool) -> void:
 	session.send_text("\n".join(lines))
 
 
-func _resendable_text() -> String:
-	## 再発言できる文。直前に送った行をそのまま返す (行単位)。
-	## 履歴を消した時は _last_sent_text も消えるので、再発言しない。
-	return _last_sent_text
-
-
 func _advance_history(sent_line: String = "") -> void:
-	## 送信後の後始末。送った行を再発言の対象として覚え、
+	## 送信後の後始末。
 	## 境界を末尾まで進める (入力欄の全文が履歴になる)。
 	## キャレットは送った行の次の行へ進める。途中行を送った
 	## 時に最終行へ飛ぶと、複数行を順に送れないため
 	## (2027-01-01 実機報告)。最終行を送った時は新しい空行
-	## (末尾) へ進み、従来どおり空行 Enter で再発言できる。
+	## (末尾) へ進む。空行 Enter では再発言しない。
 	## 追加発言の先入れ (Philly の送信後の AddLine(TalkAdd)) は
 	## 最終行まで送り切った時だけ行い、途中行では末尾へ
 	## 引っ張らない。
-	if not sent_line.is_empty():
-		_last_sent_text = sent_line
 	var caret_line := input_box.get_caret_line()
 	var caret_col := input_box.get_caret_column()
 	var old_text := input_box.text
@@ -6868,9 +6857,8 @@ func _advance_history(sent_line: String = "") -> void:
 
 
 func clear_input_history() -> void:
-	## 履歴部分だけを消し、下書きは残す。再発言の対象も消す。
+	## 履歴部分だけを消し、下書きは残す。
 	_ime_mark_delete_intent()
-	_last_sent_text = ""
 	var result := PhiInputHistory.clear_history(input_box.text, _history_boundary)
 	input_box.text = str(result["text"])
 	_history_boundary = int(result["boundary"])
