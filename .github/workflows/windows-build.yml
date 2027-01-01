@@ -4,6 +4,11 @@ name: Windows build (SignPath artifact)
 # Third-party graphics/sound assets are not in this repository; they are
 # obtained at runtime through the client's update-download (unew) feature
 # or from the full distribution package. Only NeoPHI.exe is code-signed.
+# The FluidR3 GM soundfont is excluded from the signed pack and bundled
+# externally in the Windows package as sound/FluidR3_GM.sf2 (with its
+# license), where the client's soundfont candidate paths find it.
+# The Windows preset in godot/export_presets.cfg already excludes
+# *.sf2 (include_filter is empty); macOS/Linux presets keep it in-pack.
 
 on:
   workflow_dispatch:
@@ -31,14 +36,6 @@ jobs:
           New-Item -ItemType Directory -Force $tplDir | Out-Null
           Expand-Archive templates.tpz -DestinationPath templates-tmp
           Copy-Item templates-tmp\templates\* $tplDir -Recurse -Force
-
-      - name: Exclude soundfont from signed pack (fetched via update download)
-        shell: pwsh
-        run: |
-          $preset = "godot/export_presets.cfg"
-          $text = Get-Content $preset -Raw
-          $text = $text -replace 'include_filter="\*\.sf2"', 'include_filter=""'
-          Set-Content $preset $text -NoNewline
 
       - name: Import project
         shell: pwsh
