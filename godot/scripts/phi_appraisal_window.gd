@@ -2,7 +2,9 @@ class_name PhiAppraisalWindow
 extends Window
 ## 鑑定リストの窓 (第147段)。アイテム鑑定 (Detect) と魔法鑑定
 ## (Analyze) で別々の窓を開く (同じクラスを kind 違いで使う)。
-## 左に名前の一覧 (名前順、検索で絞り込み)、右に選んだ1件の
+## 左に名前の一覧 (既定は名前順。ソートボタンで現在の並びへ
+## 安定ソートを重ねがけでき、履歴表示とリセットがある。
+## 検索で絞り込み)、右に選んだ1件の
 ## 全文と鑑定日時・世界名・エリア名を出す。1件ごとにメモ
 ## (Philly の備考) を書き込め、他の人のデータの取り込み
 ## (マージ) と書き出し (JSON / Philly CsvDatabase 形式) が
@@ -20,6 +22,13 @@ var _kind := PhiAppraisal.KIND_ITEM
 var _title_label: Label = null
 var _owner_label: Label = null
 var _search_edit: LineEdit = null
+var _sort_buttons: Dictionary = {}
+var _sort_history_label: Label = null
+var _sort_reset_button: Button = null
+## 押したソートキーの履歴 (押した順)。refresh のたびに
+## 名前順の取得結果へこの順で安定ソートを重ねるので、
+## 「世界→属性→文字数」の重ねがけがそのまま再現される。
+var _sort_history: Array[String] = []
 var _list: ItemList = null
 var _detail: TextEdit = null
 var _count_label: Label = null
@@ -59,6 +68,7 @@ func _init() -> void:
 func setup_kind(kind: String) -> void:
 	_kind = kind
 	_title_label.text = list_title()
+	_update_sort_history_label()
 
 
 func kind() -> String:
@@ -68,6 +78,49 @@ func kind() -> String:
 func shown_count() -> int:
 	## 一覧に出ている件数 (検索で絞り込んだ後)。
 	return _list.item_count
+
+
+func apply_sort(key: String) -> void:
+	## ソートボタンを1回押した扱い。現在の並びへ安定ソートを
+	## 重ね、履歴へ足す。同じキーを続けて押しても並びは
+	## 変わらないが、履歴にはそのまま残す (押した記録として)。
+	if not PhiAppraisal.SORT_KEYS.has(key):
+		return
+	_sort_history.append(key)
+	refresh()
+
+
+func reset_sort() -> void:
+	## 履歴を消して名前順へ戻す。
+	_sort_history.clear()
+	refresh()
+
+
+func sort_history() -> Array[String]:
+	return _sort_history.duplicate()
+
+
+func sort_history_text() -> String:
+	## 履歴表示の文面。履歴が無ければ名前順であることを出す。
+	if _sort_history.is_empty():
+		return "並び: 名前順"
+	var labels: Array[String] = []
+	for key in _sort_history:
+		labels.append(PhiAppraisal.sort_label(key))
+	return "並び: " + "→".join(labels)
+
+
+func shown_names() -> Array[String]:
+	## 一覧に出ている名前の並び (検索で絞り込んだ後)。
+	var out: Array[String] = []
+	for i in range(_list.item_count):
+		out.append(_list.get_item_text(i))
+	return out
+
+
+func _update_sort_history_label() -> void:
+	if _sort_history_label != null:
+		_sort_history_label.text = sort_history_text()
 
 
 func detail_text() -> String:
@@ -105,6 +158,9 @@ func refresh() -> void:
 		var got = _entries_fn.call(_kind)
 		if got is Array:
 			_shown = got
+	for sort_key in _sort_history:
+		_shown = PhiAppraisal.sort_entries(_shown, _kind, sort_key)
+	_update_sort_history_label()
 	var query := _search_edit.text.strip_edges().to_lower()
 	_list.clear()
 	var keep_index := -1
@@ -163,6 +219,14 @@ func show_viewer() -> void:
 		_memo_edit.add_theme_font_size_override("font_size", body)
 		_search_edit.add_theme_font_override("font", title_font)
 		_search_edit.add_theme_font_size_override("font_size", body)
+		_sort_history_label.add_theme_font_override("font", title_font)
+		_sort_history_label.add_theme_font_size_override("font_size", body)
+		for sort_key in _sort_buttons:
+			var sort_button: Button = _sort_buttons[sort_key]
+			sort_button.add_theme_font_override("font", title_font)
+			sort_button.add_theme_font_size_override("font_size", body)
+		_sort_reset_button.add_theme_font_override("font", title_font)
+		_sort_reset_button.add_theme_font_size_override("font_size", body)
 	refresh()
 	if visible:
 		grab_focus()
@@ -265,6 +329,31 @@ func _build() -> void:
 	_search_edit.placeholder_text = "名前の一部を入力"
 	_search_edit.text_changed.connect(func(_t: String) -> void: refresh())
 	search_row.add_child(_search_edit)
+	var sort_row := HBoxContainer.new()
+	sort_row.add_theme_constant_override("separation", 4)
+	box.add_child(sort_row)
+	var sort_label := Label.new()
+	sort_label.text = "並び替え"
+	sort_row.add_child(sort_label)
+	for sort_key in PhiAppraisal.SORT_KEYS:
+		var sort_button := Button.new()
+		sort_button.text = PhiAppraisal.sort_label(str(sort_key))
+		sort_button.focus_mode = Control.FOCUS_NONE
+		UiStyle.apply_metal_button(sort_button)
+		var pressed_key := str(sort_key)
+		sort_button.pressed.connect(func() -> void: apply_sort(pressed_key))
+		sort_row.add_child(sort_button)
+		_sort_buttons[pressed_key] = sort_button
+	_sort_reset_button = Button.new()
+	_sort_reset_button.text = "リセット"
+	_sort_reset_button.focus_mode = Control.FOCUS_NONE
+	UiStyle.apply_metal_button(_sort_reset_button)
+	_sort_reset_button.pressed.connect(reset_sort)
+	sort_row.add_child(_sort_reset_button)
+	_sort_history_label = Label.new()
+	_sort_history_label.text = sort_history_text()
+	_sort_history_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sort_row.add_child(_sort_history_label)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 8)
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL

@@ -83,10 +83,13 @@ var _log_html_popup: PopupMenu = null
 var _log_html_item := -1
 var _delete_filter_popup: PopupMenu = null
 var _delete_filter_item := -1
+var _log_place_popup: PopupMenu = null
+var _log_place_log_item := -1
+var _log_place_chara_item := -1
+var _sound_url_popup: PopupMenu = null
+var _sound_url_item := -1
 var _bgm_popup: PopupMenu = null
 var _bgm_item := -1
-var _auto_update_popup: PopupMenu = null
-var _auto_update_item := -1
 var _se_popup: PopupMenu = null
 var _se_item := -1
 var _mm_always_popup: PopupMenu = null
@@ -211,6 +214,9 @@ var _tab_buttons: Array[Dictionary] = []
 var _tab_active_box: StyleBoxFlat = null
 var _active_index := -1
 var _log_filter: PhiLogFilter = null
+## タスクバー点滅の判定 (第177段、FlashRegexp.ini /
+## NotFlashRegexp.ini)。
+var _flash_rules := PhiFlashRules.new()
 var _tag_tree := {}
 var _master_magic_data := {}
 var _master_magic_items := {}
@@ -301,6 +307,7 @@ func _ready() -> void:
 	_sound_engine = PhiSoundEngine.new()
 	add_child(_sound_engine)
 	_sound_engine.setup(_config, _assets.philly_roots)
+	_sound_engine.flash_line_requested.connect(_on_sound_flash_line)
 	_load_sound_data()
 	_build_ui()
 	_hook_macos_about_menu()
@@ -492,6 +499,18 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_log_html_popup = popup
 				_log_html_item = popup.get_item_index(item_id)
+			elif action_name == "LogSavePlaceLog" or action_name == "LogSavePlaceChara":
+				# ログ保存場所は排他なのでラジオチェックで出す。
+				popup.add_radio_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_log_place_popup = popup
+				if action_name == "LogSavePlaceLog":
+					_log_place_log_item = popup.get_item_index(item_id)
+				else:
+					_log_place_chara_item = popup.get_item_index(item_id)
+			elif action_name == "PlaySoundUrl":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_sound_url_popup = popup
+				_sound_url_item = popup.get_item_index(item_id)
 			elif action_name == "LogDeleteFilter":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_delete_filter_popup = popup
@@ -500,10 +519,6 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_bgm_popup = popup
 				_bgm_item = popup.get_item_index(item_id)
-			elif action_name == "AutoUpdateCheck":
-				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
-				_auto_update_popup = popup
-				_auto_update_item = popup.get_item_index(item_id)
 			elif action_name == "PlaySE":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_se_popup = popup
@@ -695,6 +710,47 @@ func _registered_entry_for_id(host: String, port: int, char_id: String) -> Dicti
 	return {}
 
 
+func _sync_chara_folder(tab: PhiCharacter) -> void:
+	## タブのキャラフォルダ (.phirc のある <表示名>.chara) を
+	## 登録済みキャラと照合して tab へ入れる (第177段)。
+	## 照合は接続先+ID を正とし、ID だけ・名前だけで一意に
+	## 決まる場合も受ける (世界移動直後など接続先がずれた
+	## 形)。決まらなければ空にして、ログ保存はログフォルダ
+	## へフォールバックする。
+	if tab == null:
+		return
+	var char_id := tab.session.char_id
+	var entry := _registered_entry_for_id(tab.host, tab.port, char_id)
+	if entry.is_empty() and not char_id.is_empty():
+		var found: Dictionary = {}
+		for reg in _registered_characters():
+			if str(reg["id"]) == char_id:
+				if not found.is_empty():
+					found = {}
+					break
+				found = reg
+		entry = found
+	if entry.is_empty():
+		var name := tab.player_name()
+		if name.is_empty():
+			name = tab.restored_name
+		if not name.is_empty():
+			var found2: Dictionary = {}
+			for reg in _registered_characters():
+				if _display_name_body(str(reg["display_name"])) == name:
+					if not found2.is_empty():
+						found2 = {}
+						break
+					found2 = reg
+			entry = found2
+	if entry.is_empty():
+		tab.chara_folder = ""
+		return
+	var folder := str(entry["root"]).path_join(
+			str(entry["display_name"]) + PhiCharacters.ID_FOLDER_EXT)
+	tab.chara_folder = folder if DirAccess.open(folder) != null else ""
+
+
 func _on_tab_auto_register_ready(tab: PhiCharacter) -> void:
 	## 登録ファイルの無いキャラ (手入力の ID など) が接続に成功し、
 	## サーバから名前が届いたので、キャラクター一覧へ登録する
@@ -707,6 +763,7 @@ func _on_tab_auto_register_ready(tab: PhiCharacter) -> void:
 		return
 	# 同じ接続先+ID の登録が既にあれば、それを尊重して何もしない。
 	if not _registered_entry_for_id(tab.host, tab.port, char_id).is_empty():
+		_sync_chara_folder(tab)
 		return
 	var root := PhiCharacters.chara_root(_assets.philly_roots)
 	var made := PhiCharacters.make_display_name(tab.player_name(), PhiCharacters.scan_root(root), root)
@@ -717,6 +774,7 @@ func _on_tab_auto_register_ready(tab: PhiCharacter) -> void:
 	if PhiCharacters.write_phirc(root, display_name, char_id, tab.host, tab.port):
 		tab.log_message("system", "キャラクター一覧に登録しました: %s" % display_name)
 		tab.set_restored_name(display_name)
+		_sync_chara_folder(tab)
 		_save_tab_session()
 	else:
 		tab.log_message("error", "ID ファイル(.phirc)の保存に失敗しました。ID は %s です。必ず控えてください。" % char_id)
@@ -1176,8 +1234,19 @@ func _load_stage4_data() -> void:
 	else:
 		_log_filter = PhiLogFilter.new()
 		_log_filter.load_text(filter_text)
+	_load_flash_data()
 	_tag_tree = PhiTagMenu.parse(_load_config_text("TagMenu.xml", PhiTagMenu.DEFAULT_XML))
 	_master_magic_data = PhiMasterMagic.parse(_load_config_text("MasterMagicMenu.xml", PhiMasterMagic.DEFAULT_XML))
+
+
+func _load_flash_data() -> void:
+	## FlashRegexp.ini / NotFlashRegexp.ini を読む (第177段)。
+	## 探す順序は削除フィルタと同じ (user:// の設定フォルダ
+	## → Philly の Config/)。無ければパターン無しで、既定の
+	## 「前面でない時の裏タブ・重要行」だけが効く。
+	_flash_rules.load_texts(
+			_load_config_text("FlashRegexp.ini", ""),
+			_load_config_text("NotFlashRegexp.ini", ""))
 
 
 func _load_config_text(file_name: String, default_text: String) -> String:
@@ -1193,6 +1262,7 @@ func _load_config_text(file_name: String, default_text: String) -> String:
 
 
 func _reload_log_filter() -> void:
+	_load_flash_data()
 	var filter_text := _load_config_text("LogDeleteRegexp.ini", "")
 	if filter_text.is_empty():
 		_log_filter = PhiLogFilter.default_filter()
@@ -1495,10 +1565,15 @@ func _update_action_states() -> void:
 		_log_html_popup.set_item_checked(_log_html_item, _config.log_save_html)
 	if _delete_filter_popup != null and _delete_filter_item >= 0:
 		_delete_filter_popup.set_item_checked(_delete_filter_item, _config.log_delete_filter)
+	if _log_place_popup != null:
+		if _log_place_log_item >= 0:
+			_log_place_popup.set_item_checked(_log_place_log_item, _config.log_save_place != "chara")
+		if _log_place_chara_item >= 0:
+			_log_place_popup.set_item_checked(_log_place_chara_item, _config.log_save_place == "chara")
+	if _sound_url_popup != null and _sound_url_item >= 0:
+		_sound_url_popup.set_item_checked(_sound_url_item, _config.sound_url_play)
 	if _bgm_popup != null and _bgm_item >= 0:
 		_bgm_popup.set_item_checked(_bgm_item, _config.play_bgm)
-	if _auto_update_popup != null and _auto_update_item >= 0:
-		_auto_update_popup.set_item_checked(_auto_update_item, _config.auto_update_check)
 	if _se_popup != null and _se_item >= 0:
 		_se_popup.set_item_checked(_se_item, _config.sound_play)
 	if _mm_always_popup != null and _mm_always_item >= 0:
@@ -1736,6 +1811,7 @@ func _create_tab() -> PhiCharacter:
 	tab.zoom_changed.connect(_on_tab_zoom_changed.bind(tab))
 	tab.users_changed.connect(_on_tab_users_changed.bind(tab))
 	tab.priv_received.connect(_on_tab_priv_received.bind(tab))
+	tab.attention_line.connect(_on_tab_attention_line.bind(tab))
 	tab.loud_confirm_requested.connect(_on_tab_loud_confirm.bind(tab))
 	tab.action_requested.connect(_do_action)
 	tab.bgm_changed.connect(_on_tab_bgm_changed.bind(tab))
@@ -1890,6 +1966,7 @@ func _activate_tab(tab: PhiCharacter) -> void:
 	if idx < 0:
 		return
 	_active_index = idx
+	_sync_chara_folder(tab)
 	# 第170段: 表示する前に描画準備 (テクスチャ生成) を済ませる。
 	tab.prepare_for_activation()
 	for i in range(_tabs.size()):
@@ -1999,7 +2076,8 @@ func _switch_tab(delta: int) -> void:
 	_activate_tab(_tabs[next])
 
 
-func _on_tab_title_changed(_title: String, _tab: PhiCharacter) -> void:
+func _on_tab_title_changed(_title: String, tab: PhiCharacter) -> void:
+	_sync_chara_folder(tab)
 	_refresh_tab_titles()
 	_save_tab_session()
 
@@ -2009,6 +2087,7 @@ func _on_tab_unread_changed(_unread: bool, _tab: PhiCharacter) -> void:
 
 
 func _on_tab_connection_changed(_open: bool, tab: PhiCharacter) -> void:
+	_sync_chara_folder(tab)
 	_refresh_tab_titles()
 	if tab == _active_tab():
 		_update_action_states()
@@ -2351,12 +2430,33 @@ func _on_tab_users_changed(tab: PhiCharacter) -> void:
 		_refresh_priv_window_for_active_tab()
 
 
+func _request_attention(decision: bool) -> void:
+	## スロットルを通してタスクバー / Dock を点滅させる。
+	if _flash_rules.try_flash(decision, Time.get_ticks_msec()):
+		DisplayServer.window_request_attention()
+
+
+func _on_tab_attention_line(line: String, important: bool,
+		tab: PhiCharacter) -> void:
+	## 受信行ごとの点滅判定 (第177段)。NotFlashRegexp が
+	## 最優先、FlashRegexp は前面でも点滅、それ以外は
+	## 「前面でない時の裏タブ・重要行」だけ。
+	_request_attention(_flash_rules.should_flash(line,
+			get_window().has_focus(), tab != _active_tab(), important))
+
+
+func _on_sound_flash_line(line: String) -> void:
+	## SoundFile.ini の空ファイル名ルール (明示のフラッシュ)。
+	_request_attention(_flash_rules.should_flash_sound_rule(line))
+
+
 func _on_tab_priv_received(plain: String, tab: PhiCharacter) -> void:
 	## priv を受けたら、アクティブなタブの時だけ窓に反映する。
 	## バックグラウンドのタブは未読マークだけ(タブ側で付ける)。
-	## アプリの窓が前面でない時は、タスクバー (Dock) の点滅で知らせる。
-	if not get_window().has_focus():
-		DisplayServer.window_request_attention()
+	## アプリの窓が前面でない時は、タスクバー (Dock) の点滅で
+	## 知らせる (従来どおり。NotFlashRegexp に合う行だけ除く)。
+	_request_attention(_flash_rules.should_flash_priv(plain,
+			get_window().has_focus()))
 	if tab != _active_tab():
 		return
 	if _priv_window != null and _priv_window.visible:
@@ -2585,11 +2685,22 @@ func _do_action(action_name: String) -> void:
 			if tab != null:
 				var saved_path := tab.save_log_buffer()
 				if saved_path.is_empty():
-					_log_active("error", "ログの保存に失敗しました: " + _config.log_save_dir)
+					_log_active("error", "ログの保存に失敗しました: " + tab.effective_log_dir())
 				else:
 					_log_active("system", "ログを保存しました: " + saved_path)
 		"log-save-dir":
 			_show_log_dir_dialog()
+		"log-save-place":
+			_config.log_save_place = str(PhiActions.get_action(action_name).get("place", "log"))
+			for t in _tabs:
+				_sync_chara_folder(t)
+			_update_action_states()
+			_save_config()
+			_log_active("system", "ログ保存場所: " + ("キャラフォルダ" if _config.log_save_place == "chara" else "ログフォルダ"))
+		"sound-url-toggle":
+			_config.sound_url_play = not _config.sound_url_play
+			_update_action_states()
+			_save_config()
 		"autosave-toggle":
 			_config.log_auto_save = not _config.log_auto_save
 			_update_action_states()
@@ -2634,10 +2745,6 @@ func _do_action(action_name: String) -> void:
 			OS.shell_open(ProjectSettings.globalize_path("user://"))
 		"update-check":
 			_check_update(true)
-		"auto-update-toggle":
-			_config.auto_update_check = not _config.auto_update_check
-			_update_action_states()
-			_save_config()
 		"about":
 			_show_about()
 
@@ -2781,11 +2888,10 @@ func _on_ask_confirmed() -> void:
 # -- 第40段: 更新チェック ---------------------------------------------------
 
 func _start_auto_update_check() -> void:
-	## 起動時の自動チェック。配布版 (エディタでない実行) でのみ行う。
-	## テストやプローブ (エディタ実行) ではネットワークに出ない。
+	## 起動時の自動チェック (常時 on、設定・メニュー無し)。
+	## 配布版 (エディタでない実行) でのみ行う。テストや
+	## プローブ (エディタ実行) ではネットワークに出ない。
 	if OS.has_feature("editor"):
-		return
-	if not _config.auto_update_check:
 		return
 	var timer := Timer.new()
 	timer.one_shot = true

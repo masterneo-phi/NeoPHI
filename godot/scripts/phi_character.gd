@@ -26,6 +26,10 @@ signal v6_state_changed
 signal zoom_changed(zoom: int)
 signal users_changed
 signal priv_received(plain: String)
+## 受信ログ行1行 (第177段)。Main がタスクバー点滅の判定
+## (FlashRegexp / NotFlashRegexp / 裏タブ・重要行) に使う。
+## important は priv・パーティ・他人の発言。
+signal attention_line(line: String, important: bool)
 signal loud_confirm_requested(text: String, party: bool)
 signal action_requested(action_name: String)
 signal bgm_changed
@@ -133,6 +137,11 @@ var restored_name := ""
 ## 受け取った時点で下ろして auto_register_ready を出す。
 var auto_register_pending := false
 var unread := false
+## キャラフォルダ (.phirc のある <表示名>.chara)。Main が
+## 登録済みキャラと照合して入れる。特定できなければ空で、
+## ログ保存場所が「キャラフォルダ」でもログフォルダへ
+## フォールバックする (第177段)。
+var chara_folder := ""
 
 var _assets: GameAssets = null
 var _config: PhiConfig = null
@@ -554,6 +563,16 @@ func setup(p_assets: GameAssets, p_config: PhiConfig, p_font: Font, p_bold_font:
 	# 世界移動の追随完了では connect_to を通らないので、前の
 	# 世界の地図状態を落とす合図をここで受ける。
 	session.transfer_completed.connect(_on_transfer_completed)
+
+
+func effective_log_dir() -> String:
+	## ログの保存先 (自動保存・手動保存共通、第177段)。
+	## 保存場所が「キャラフォルダ」でフォルダが特定できて
+	## いればそこ、それ以外はログフォルダ (LogSaveDir)。
+	if _config != null and _config.log_save_place == "chara" \
+			and not chara_folder.is_empty():
+		return chara_folder
+	return _config.log_save_dir if _config != null else PhiLogFile.DEFAULT_DIR
 
 
 func set_log_filter(filter: PhiLogFilter) -> void:
@@ -3674,10 +3693,19 @@ func _on_event(event: Dictionary) -> void:
 					_list_header.text = retitle
 			# 効果音(第5段)。ログ行ごとに照合する。削除フィルタで
 			# 表示されない行でも鳴る(Philly と同じく表示とは独立)。
-			# 洪水時は止める (第73段)。
-			if not flooding_now and _sound_engine != null:
+			# 洪水時は止める (第73段)。タスクバー点滅の判定材料
+			# (第177段) と音声 URL タグも同じ条件で流す。
+			if not flooding_now:
+				var from_name := str(event.get("from", ""))
+				var important := channel in ["priv", "party"] \
+						or (channel == "talk" and not from_name.is_empty()
+								and from_name != _player_name)
 				for se_line in plain.split("\n"):
-					_sound_engine.play_se_for_line(se_line)
+					if _sound_engine != null:
+						_sound_engine.play_se_for_line(se_line)
+					attention_line.emit(se_line, important)
+				if _sound_engine != null:
+					_sound_engine.play_sound_urls_for_line(raw)
 			if not _is_active:
 				set_unread(true)
 			if not flooding_now and channel == "log":
@@ -5542,7 +5570,7 @@ func _save_log_line(prefix: String, plain_line: String, raw_line: String) -> voi
 	if char_name.is_empty():
 		char_name = "%s_%d" % [host, port] if not host.is_empty() else "character"
 	# 保存先が変わったら、先に溜まっている分を書き出す。
-	var key: Array = [_config.log_save_dir, char_name, _config.log_save_html]
+	var key: Array = [effective_log_dir(), char_name, _config.log_save_html]
 	if key != _save_key:
 		_flush_log_save()
 		_save_key = key
@@ -5588,7 +5616,7 @@ func save_log_buffer() -> String:
 	var char_name := _player_name
 	if char_name.is_empty():
 		char_name = "%s_%d" % [host, port] if not host.is_empty() else "character"
-	return PhiLogFile.save_buffer(_config.log_save_dir, char_name, _config.log_save_html, lines)
+	return PhiLogFile.save_buffer(effective_log_dir(), char_name, _config.log_save_html, lines)
 
 
 # -- ログの URL リンク化(残り項目) -------------------------------------------
@@ -7460,8 +7488,20 @@ const IME_DELETE_INTENT_MS := 300
 ## 不足の1文字をその位置へ補う。一致しなければ何もしない
 ## (誤補完より無補完)。Esc 取消は本文挿入が無いので自然に
 ## 除外でき、Enter 確定は候補が全部入るので一致しない。
-## 1文字候補は Esc 取消と区別できないため対象外。Windows
-## 限定 (他 OS では確定文字が落ちる形が確認されていない)。
+## Windows 限定 (他 OS では確定文字が落ちる形が確認されて
+## いない)。
+##
+## 1文字候補 (川・小など、Kimiki 報告) は候補-末尾1文字
+## が空で本文照合が使えないため、別の証拠で区別する:
+## 候補が空になった直後 (60ms 以内) に新しい変換が始まる
+## (次の文字を打って自動確定した形。Esc 取消後に打ち直す
+## には Esc と次のキーの2打鍵が要り、この窓にはまず入ら
+## ない)、次の文字 (句読点など) が本文へ入る、Enter 確定
+## キーが届いた、のいずれか。Esc・Backspace・Delete キー
+## が届いていれば取消として補わない (キーが届かない環境
+## でも窓の短さが取消後の打ち直しを弾く)。証拠があっても
+## 通常の確定挿入が遅れて届く場合に備え、猶予 120ms 待って
+## 本文へ候補が入っていなければ補う (誤補完より無補完)。
 var _ime_complete_candidate := ""
 var _ime_complete_since_msec := -100000
 var _ime_complete_new_started := false
@@ -7476,6 +7516,23 @@ var _ime_complete_last_insert_msec := -100000
 var _ime_complete_test_forced := -1
 const IME_COMPLETE_WINDOW_MS := 500
 const IME_COMPLETE_NEW_START_MS := 100
+## 1文字候補の状態 (上の説明参照)。証拠が揃ったら猶予を
+## 待ってから補う。本文スナップショットと位置で、猶予中の
+## 編集・送信・候補の遅着を検出して誤補完を避ける。
+var _ime_single_candidate := ""
+var _ime_single_since_msec := -100000
+var _ime_single_evidence_msec := -1
+var _ime_single_pos := -1
+var _ime_single_body := ""
+## 取消系キー (Esc・Backspace・Delete) と Enter キーを
+## 最後に見た時刻。変換中でも note_input_key で記録する。
+var _ime_cancel_key_msec := -100000
+var _ime_enter_key_msec := -100000
+const IME_SINGLE_EVIDENCE_MS := 60
+const IME_SINGLE_GRACE_MS := 120
+const IME_SINGLE_CANCEL_VETO_MS := 300
+const IME_SINGLE_ENTER_BEFORE_MS := 150
+const IME_SINGLE_ENTER_AFTER_MS := 50
 
 
 func _ime_complete_active() -> bool:
@@ -7488,6 +7545,138 @@ func _ime_complete_clear() -> void:
 	_ime_complete_candidate = ""
 	_ime_complete_new_started = false
 	_ime_complete_matched_pos = -1
+
+
+func _ime_single_clear() -> void:
+	_ime_single_candidate = ""
+	_ime_single_evidence_msec = -1
+	_ime_single_pos = -1
+	_ime_single_body = ""
+
+
+func _ime_single_set_evidence(now: int) -> void:
+	## 証拠が揃った。猶予後に補完を試みる (ポーリングが
+	## 回らない場面でも進むようタイマーでも駆動する)。
+	if _ime_single_evidence_msec >= 0:
+		return
+	_ime_single_evidence_msec = now
+	if is_inside_tree():
+		get_tree().create_timer(
+			IME_SINGLE_GRACE_MS / 1000.0).timeout.connect(
+				_ime_single_try_complete)
+
+
+static func _ime_is_latin_letter(text: String) -> bool:
+	if text.length() != 1:
+		return false
+	var c := text.unicode_at(0)
+	return (c >= 0x41 and c <= 0x5A) or (c >= 0x61 and c <= 0x7A) \
+			or (c >= 0xFF21 and c <= 0xFF3A) \
+			or (c >= 0xFF41 and c <= 0xFF5A)
+
+
+static func _ime_is_kana(text: String) -> bool:
+	if text.length() != 1:
+		return false
+	var c := text.unicode_at(0)
+	return (c >= 0x3040 and c <= 0x30FF) \
+			or (c >= 0xFF66 and c <= 0xFF9F)
+
+
+func _ime_single_cancel_vetoed(since_msec: int) -> bool:
+	return _ime_cancel_key_msec >= since_msec \
+			- IME_SINGLE_CANCEL_VETO_MS
+
+
+func _ime_single_arm(candidate: String, now: int,
+		evidence: bool) -> void:
+	## 1文字候補が空になった (または次の変換へ直接移った)。
+	## 取消キーが直前に届いていたら取消として覚えない。
+	_ime_single_clear()
+	if input_box == null or candidate.length() != 1:
+		return
+	if _ime_single_cancel_vetoed(now):
+		return
+	# 候補が空になる通知より先に本文へ入っていたら確定済み。
+	if now - _ime_complete_last_insert_msec \
+			<= IME_COMPLETE_WINDOW_MS \
+			and _ime_complete_last_inserted.begins_with(candidate):
+		return
+	_ime_single_candidate = candidate
+	_ime_single_since_msec = now
+	_ime_single_pos = _input_caret_offset()
+	_ime_single_body = input_box.text
+	if evidence:
+		_ime_single_set_evidence(now)
+		return
+	# 次の文字 (句読点など) の挿入が空通知より先に届いて
+	# いたら自動確定の証拠。候補はその挿入の前へ補う。
+	if now - _ime_complete_last_insert_msec \
+			<= IME_SINGLE_EVIDENCE_MS \
+			and not _ime_complete_last_inserted.is_empty() \
+			and _ime_complete_last_insert_pos >= 0 \
+			and _ime_complete_last_insert_pos < _ime_single_pos:
+		_ime_single_pos = _ime_complete_last_insert_pos
+		_ime_single_set_evidence(now)
+		return
+	# Enter 確定キーが候補の空化とほぼ同時に届いていたら
+	# 確定の証拠 (本文へ入れば猶予中の照合で捨てる)。
+	if _ime_enter_key_msec >= now - IME_SINGLE_ENTER_BEFORE_MS \
+			and _ime_enter_key_msec \
+				<= now + IME_SINGLE_ENTER_AFTER_MS:
+		_ime_single_set_evidence(now)
+
+
+func _ime_single_try_complete() -> void:
+	## 証拠が揃い猶予も過ぎた。猶予中に本文が編集・送信
+	## されたり候補が遅れて届いたりしていれば補わない。
+	if _ime_single_evidence_msec >= 0:
+		var remain_msec := IME_SINGLE_GRACE_MS \
+				- (Time.get_ticks_msec()
+					- _ime_single_evidence_msec)
+		if remain_msec > 0:
+			# タイマーの早着 (猶予直前の発火) や前の候補の
+			# タイマーが次の候補へ早着した形。猶予を待たずに
+			# 補うと遅着挿入と二重になるので、残り時間で
+			# 再予約して待つ。
+			if is_inside_tree():
+				get_tree().create_timer(
+					remain_msec / 1000.0 + 0.01).timeout.connect(
+						_ime_single_try_complete)
+			return
+	var candidate := _ime_single_candidate
+	var pos := _ime_single_pos
+	var snapshot := _ime_single_body
+	var since_msec := _ime_single_since_msec
+	_ime_single_clear()
+	if input_box == null or not input_box.has_focus() \
+			or candidate.length() != 1 or pos < 0:
+		return
+	if _ime_single_cancel_vetoed(since_msec):
+		return
+	var cur := input_box.text
+	if cur.length() < snapshot.length() \
+			or cur.substr(0, pos) != snapshot.substr(0, pos):
+		return
+	if cur.length() > snapshot.length() \
+			and cur.substr(pos, 1) == candidate:
+		# 候補が遅れて届いていた。二重に入れない。
+		return
+	_ime_trace("COMPLETE single candidate=\"%s\" pos=%d %s" % [
+		ime_trace_escape(candidate), pos, ime_debug_state()])
+	var caret := _input_caret_offset()
+	var before := cur.substr(0, pos)
+	input_box.set_caret_line(before.count("\n"), true, true, 0, false)
+	input_box.set_caret_column(pos - (before.rfind("\n") + 1))
+	_ime_guard_restoring = true
+	input_box.insert_text_at_caret(candidate)
+	_ime_guard_restoring = false
+	_ime_guard_prev_text = input_box.text
+	if caret >= 0:
+		var want := caret + 1 if caret >= pos else caret
+		var head := input_box.text.substr(0, want)
+		input_box.set_caret_line(head.count("\n"), true, true, 0, false)
+		input_box.set_caret_column(want - (head.rfind("\n") + 1))
 
 
 func _ime_complete_arm(candidate: String, now: int,
@@ -7525,7 +7714,31 @@ func _ime_complete_note_change(old_ime_text: String,
 		new_ime_text: String, now: int) -> void:
 	if not _ime_complete_active():
 		return
-	if old_ime_text.length() >= 2 and new_ime_text.is_empty():
+	if old_ime_text.length() == 1 and new_ime_text.is_empty():
+		# 1文字候補が空になった。証拠 (新しい変換開始・次の
+		# 文字の挿入・Enter キー) が揃うまで覚えておく。
+		_ime_single_arm(old_ime_text, now, false)
+	elif not _ime_single_candidate.is_empty() \
+			and _ime_single_evidence_msec < 0 \
+			and old_ime_text.is_empty() and not new_ime_text.is_empty():
+		# 空になってすぐ新しい変換が始まった = 次の文字を
+		# 打って自動確定した形。窓を過ぎていたら Esc 取消後の
+		# 打ち直しとみなして捨てる。
+		if now - _ime_single_since_msec <= IME_SINGLE_EVIDENCE_MS \
+				and not _ime_single_cancel_vetoed(
+					_ime_single_since_msec):
+			_ime_single_set_evidence(now)
+		else:
+			_ime_single_clear()
+	elif old_ime_text.length() == 1 \
+			and _ime_is_latin_letter(new_ime_text) \
+			and not _ime_is_latin_letter(old_ime_text) \
+			and not _ime_is_kana(old_ime_text):
+		# 空になる遷移を見逃し、次の変換 (ローマ字1文字) へ
+		# 直接移った形。候補の入替 (川->側) や読みへの復帰
+		# (木->き、か->ｋ の Backspace 編集) はここへ来ない。
+		_ime_single_arm(old_ime_text, now, true)
+	elif old_ime_text.length() >= 2 and new_ime_text.is_empty():
 		# 候補が空になった。自動確定か Enter 確定か Esc 取消かは
 		# この時点では分からないので、候補だけ覚えておく。
 		_ime_complete_arm(old_ime_text, now, false)
@@ -7590,6 +7803,27 @@ func _ime_complete_check_text(old_text: String, new_text: String) -> void:
 		_ime_complete_last_inserted = inserted
 		_ime_complete_last_insert_pos = prefix
 		_ime_complete_last_insert_msec = now
+	if not _ime_single_candidate.is_empty():
+		if not removed.is_empty() or prefix < _ime_single_pos:
+			# 猶予中の削除・手前の編集。誤補完しないよう捨てる。
+			_ime_single_clear()
+		elif not inserted.is_empty() and prefix == _ime_single_pos:
+			if inserted.begins_with(_ime_single_candidate):
+				# 候補が通常どおり届いた。二重にしない。
+				_ime_single_clear()
+			elif _ime_single_evidence_msec < 0 \
+					and now - _ime_single_since_msec \
+						<= IME_SINGLE_EVIDENCE_MS \
+					and not _ime_single_cancel_vetoed(
+						_ime_single_since_msec):
+				# 次の文字 (句読点など) が入った = 自動確定の
+				# 証拠。候補はこの挿入の前へ補う。
+				_ime_single_set_evidence(now)
+		elif inserted == _ime_single_candidate \
+				and prefix <= _ime_single_pos + 2:
+			# 次の文字の後へ候補が遅れて届いた形と区別でき
+			# ないので、二重を避けて捨てる (無補完側)。
+			_ime_single_clear()
 	if _ime_complete_candidate.is_empty():
 		return
 	var candidate := _ime_complete_candidate
@@ -7729,6 +7963,7 @@ func _ime_trace_focus_exited() -> void:
 	_ime_trace("FOCUS out " + ime_debug_state())
 	# フォーカスが外れたら補完の照合は持ち越さない (第162段)。
 	_ime_complete_clear()
+	_ime_single_clear()
 
 
 func _notification(what: int) -> void:
@@ -7773,6 +8008,17 @@ func _ime_guard_poll() -> void:
 			and Time.get_ticks_msec() - _ime_complete_since_msec \
 				> IME_COMPLETE_WINDOW_MS:
 		_ime_complete_clear()
+	# 1文字候補は証拠が揃って猶予を過ぎたら補い、証拠が
+	# 無いまま窓を過ぎたら捨てる。
+	if not _ime_single_candidate.is_empty():
+		var now_msec := Time.get_ticks_msec()
+		if _ime_single_evidence_msec >= 0:
+			if now_msec - _ime_single_evidence_msec \
+					>= IME_SINGLE_GRACE_MS:
+				_ime_single_try_complete()
+		elif now_msec - _ime_single_since_msec \
+				> IME_COMPLETE_WINDOW_MS:
+			_ime_single_clear()
 
 
 func _ime_mark_delete_intent() -> void:
@@ -7788,6 +8034,24 @@ func note_input_key(key_event: InputEventKey) -> void:
 		return
 	if input_box == null or not input_box.has_focus():
 		return
+	# 1文字候補の補完判定用に、変換中でも取消系キーと
+	# Enter キーを記録する (届く環境では Esc 取消・
+	# Backspace 取消・Enter 確定を直接区別できる)。
+	var kc0 := key_event.keycode
+	var pc0 := key_event.physical_keycode
+	if kc0 == KEY_ESCAPE or pc0 == KEY_ESCAPE \
+			or kc0 == KEY_BACKSPACE or pc0 == KEY_BACKSPACE \
+			or kc0 == KEY_DELETE or pc0 == KEY_DELETE:
+		_ime_cancel_key_msec = Time.get_ticks_msec()
+		_ime_single_clear()
+	elif kc0 == KEY_ENTER or pc0 == KEY_ENTER \
+			or kc0 == KEY_KP_ENTER or pc0 == KEY_KP_ENTER:
+		_ime_enter_key_msec = Time.get_ticks_msec()
+		if not _ime_single_candidate.is_empty() \
+				and _ime_single_evidence_msec < 0 \
+				and _ime_enter_key_msec - _ime_single_since_msec \
+					<= IME_SINGLE_ENTER_AFTER_MS:
+			_ime_single_set_evidence(_ime_enter_key_msec)
 	if ime_composing():
 		return
 	var kc := key_event.keycode

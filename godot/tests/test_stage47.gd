@@ -28,10 +28,10 @@ const DISPATCH_KINDS := [
 	"reload-config", "reset-config", "clear-cache", "exit",
 	"priv-window", "loud-toggle", "talk-add", "shortcut-config",
 	"unew-panel", "sound-test", "chip-viewer", "chara-viewer", "detect-list", "analyze-list",
-	"say-all-tabs", "autosave-toggle", "log-save", "log-save-dir", "log-html-toggle",
+	"say-all-tabs", "autosave-toggle", "log-save", "log-save-dir", "log-html-toggle", "log-save-place", "sound-url-toggle",
 	"delete-filter-toggle", "image-window", "screenshot",
 	"scroll-toggle", "smooth-scroll-toggle", "automap-toggle", "automap-size-dialog", "automap-list", "disp-magic-toggle", "bgm-toggle", "se-toggle",
-	"master-magic-toggle", "open-config-folder", "update-check", "auto-update-toggle",
+	"master-magic-toggle", "open-config-folder", "update-check",
 	"about", "image-toggle", "ui-style-toggle", "map-align", "layout-to-all-tabs",
 	"v6-bag", "v6-trade", "v6-quests",
 ]

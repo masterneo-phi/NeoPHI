@@ -117,9 +117,11 @@ const ACTIONS := {
 	"SayAllTabs": {"caption": "全タブ発言", "hint": "すべてのタブに同じ発言を送る", "kind": "say-all-tabs"},
 	"LogAutoSave": {"caption": "ログの自動保存", "hint": "ログを自動でファイルに保存し続ける", "kind": "autosave-toggle"},
 	"LogSave": {"caption": "ログを保存", "hint": "今表示しているログをファイルに保存する", "kind": "log-save"},
-	"LogSaveDir": {"caption": "ログの保存先...", "hint": "ログを保存するフォルダを指定する", "kind": "log-save-dir"},
+	"LogSaveDir": {"caption": "ログの保存先...", "hint": "ログフォルダを指定する (保存場所が「ログフォルダ」の時に使う)", "kind": "log-save-dir"},
+	"LogSavePlaceLog": {"caption": "ログ保存場所: ログフォルダ", "hint": "ログを「ログの保存先...」のフォルダへ保存する (既定)", "kind": "log-save-place", "place": "log"},
+	"LogSavePlaceChara": {"caption": "ログ保存場所: キャラフォルダ", "hint": "ログをキャラフォルダ (.phirc のある場所) の中へ保存する。特定できないキャラはログフォルダへ保存する", "kind": "log-save-place", "place": "chara"},
 	"LogSaveHtml": {"caption": "ログをHTMLで保存", "hint": "ログの保存形式を HTML にする (外すとテキスト形式)", "kind": "log-html-toggle"},
-	"LogDeleteFilter": {"caption": "削除フィルタ", "hint": "設定した正規表現に合う行をログに表示しない", "kind": "delete-filter-toggle"},
+	"LogDeleteFilter": {"caption": "削除フィルタ", "hint": "LogDeleteRegexp.ini の正規表現に合う行をログに表示せず、保存もしない (設定フォルダに置く。ツール→設定フォルダを開く)", "kind": "delete-filter-toggle"},
 	"ImageWindow": {"caption": "画像一覧", "hint": "ログ中の画像参照の一覧を開く(選ぶと取得して表示)", "kind": "image-window"},
 	"M7x7": {"caption": "7x7 マップモード [Shift+Alt+7]", "hint": "表示する地図を7x7マスにする [Shift+Alt+7]", "kind": "send", "send": "#ex-map size=57"},
 	"M11x11": {"caption": "11x11 マップモード [Shift+Alt+9]", "hint": "表示する地図を11x11マスにする [Shift+Alt+9]", "kind": "send", "send": "#ex-map size=121"},
@@ -140,11 +142,11 @@ const ACTIONS := {
 	"MapAlignRight": {"caption": "マップ配置: 右寄せ", "hint": "地図を画面の右に寄せて表示する (新スタイル)", "kind": "map-align", "align": 2},
 	"LogImage": {"caption": "ログに画像を表示", "hint": "ログ中の画像タグを画像そのもので表示する", "kind": "image-toggle"},
 	"PlayBGM": {"caption": "BGM を再生する", "hint": "サーバーから指定されたBGM(MIDI)を再生する", "kind": "bgm-toggle"},
-	"PlaySE": {"caption": "効果音を再生する", "hint": "ログに合わせて効果音 (SoundRegexp.ini / SoundFile.ini) を再生する", "kind": "se-toggle"},
+	"PlaySE": {"caption": "効果音を再生する", "hint": "ログに合わせて効果音 (SoundRegexp.ini / SoundFile.ini、設定フォルダに置く) を再生する。SoundFile に URL を書くとダウンロードして再生する", "kind": "se-toggle"},
+	"PlaySoundUrl": {"caption": "音声URLを再生する", "hint": "ログ行の /*snd=URL*/ タグと SoundFile.ini の URL をダウンロードして再生する (裸の URL は再生しない)", "kind": "sound-url-toggle"},
 	"MasterMagicAlways": {"caption": "超魔法メニューを常に出す", "hint": "マスター (EXP 99999999) でなくても超魔法メニューを表示する", "kind": "master-magic-toggle"},
 	"OpenConfigFolder": {"caption": "設定フォルダを開く", "hint": "設定フォルダを開く", "kind": "open-config-folder"},
 	"CheckUpdate": {"caption": "更新を確認", "hint": "GitHub の最新リリースを確認する", "kind": "update-check"},
-	"AutoUpdateCheck": {"caption": "起動時に更新を自動確認", "hint": "起動時に GitHub の最新リリースを自動で確認する。外すと自動確認はせず、手動の「更新を確認」だけになる", "kind": "auto-update-toggle"},
 	"VersionInfo": {"caption": "NeoPHI " + PhiVersion.VERSION, "hint": "バージョン情報を表示する", "kind": "about"},
 }
 
@@ -154,8 +156,8 @@ const MENUS := [
 	{"name": "操作", "items": ["NewPrivWindow", "Loud", "TalkAdd", "SayAllTabs", "-", "SetCG", "ActionSay", "FakeAction", "-", "SendMail", "ReadMail", "DelMail", "-", "ChatMode", "Address", "ServerVersion"]},
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
-	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogDeleteFilter", "ImageWindow"]},
-	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "AutoUpdateCheck", "VersionInfo"]},
+	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "PlaySoundUrl", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogSavePlaceLog", "LogSavePlaceChara", "LogDeleteFilter", "ImageWindow"]},
+	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
 ]
 
 ## ツールバーに並べるアクション。"-" は区切り。

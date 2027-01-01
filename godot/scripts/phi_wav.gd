@@ -130,3 +130,93 @@ static func _float_to_16(pcm: PackedByteArray) -> PackedByteArray:
 		out[i * 2] = s & 0xFF
 		out[i * 2 + 1] = (s >> 8) & 0xFF
 	return out
+
+static func is_http_url(text: String) -> bool:
+	## http:// / https:// で始まる URL か (SoundFile.ini の
+	## 値が URL かどうかの判定にも使う)。
+	var lower := text.strip_edges().to_lower()
+	return lower.begins_with("http://") or lower.begins_with("https://")
+
+
+static func extract_snd_urls(raw_text: String) -> Array[String]:
+	## ログ行の `/*snd=URL*/` タグから URL を現れた順に抜く。
+	## 裸の URL は拾わない。URL の後ろに空白区切りで属性が
+	## あっても最初の語だけを URL とする (画像タグと同じ流儀)。
+	var out: Array[String] = []
+	var lower := raw_text.to_lower()
+	var prefix := "/*snd="
+	var pos := 0
+	while true:
+		var start := lower.find(prefix, pos)
+		if start < 0:
+			break
+		var close := raw_text.find("*/", start + prefix.length())
+		if close < 0:
+			break
+		var body := raw_text.substr(start + prefix.length(),
+				close - (start + prefix.length())).strip_edges()
+		if not body.is_empty():
+			var url := body.split(" ", false, 1)[0].strip_edges()
+			if is_http_url(url):
+				out.append(url)
+		pos = close + 2
+	return out
+
+
+static func url_audio_ext(url: String) -> String:
+	## URL のパス部分の拡張子 (wav/ogg/mp3 以外は "")。
+	var path := url.split("?")[0].split("#")[0]
+	var ext := path.get_extension().to_lower()
+	return ext if ext in ["wav", "ogg", "mp3"] else ""
+
+
+static func decode_audio_buffer(data: PackedByteArray,
+		ext_hint: String = "") -> AudioStream:
+	## ダウンロードしたバイト列を AudioStream にする。
+	## 拡張子の手がかりがあればそれを先に試し、無ければ
+	## 先頭のマジック (RIFF / OggS / ID3・フレーム同期) で
+	## 判別する。読めなければ null。
+	if data.is_empty():
+		return null
+	var order: Array[String] = []
+	if ext_hint in ["wav", "ogg", "mp3"]:
+		order.append(ext_hint)
+	for ext in ["wav", "ogg", "mp3"]:
+		if not order.has(ext):
+			order.append(ext)
+	for ext in order:
+		# 手がかりが無い時は、マジックが合う形式だけ試す
+		# (別形式のデコーダへ投げて誤って読めるのを防ぐ)。
+		if ext_hint.is_empty() and not _magic_matches(data, ext):
+			continue
+		var stream := _decode_as(data, ext)
+		if stream != null:
+			return stream
+	return null
+
+
+static func _magic_matches(data: PackedByteArray, ext: String) -> bool:
+	match ext:
+		"wav":
+			return data.size() >= 12 and _tag(data, 0) == "RIFF" \
+					and _tag(data, 8) == "WAVE"
+		"ogg":
+			return data.size() >= 4 and _tag(data, 0) == "OggS"
+		"mp3":
+			if data.size() >= 3 and _tag(data, 0) == "ID3":
+				return true
+			return data.size() >= 2 and data[0] == 0xFF \
+					and (data[1] & 0xE0) == 0xE0
+	return false
+
+
+static func _decode_as(data: PackedByteArray, ext: String) -> AudioStream:
+	match ext:
+		"wav":
+			return parse_wav(data)
+		"ogg":
+			return AudioStreamOggVorbis.load_from_buffer(data)
+		"mp3":
+			return AudioStreamMP3.load_from_buffer(data)
+	return null
+

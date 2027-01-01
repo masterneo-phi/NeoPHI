@@ -250,6 +250,11 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   ツールメニューの「アイテム鑑定リスト」「魔法鑑定リスト」
   （コマンドパレットにも登録）から開き、名前・世界・エリア・
   メモで検索でき、選ぶと全文が見られ、個別に削除できます。
+  窓の上のソートボタン（名前 / 文字数 / 属性 / 効果 / 世界 /
+  エリア / 登録日時、第177段）は、押すたびに現在の並びへ
+  安定ソート（同点は添字で決める）を重ね、履歴を表示し、
+  リセットで名前順へ戻ります。アイテム側も属性=Fn・
+  効果=Effect として同じボタンで並びます。
   鑑定時の世界名・エリア名を記録し（第153段。Philly は
   魔法鑑定で世界名・エリア名・日付・備考を
   `魔法リスト.udt` へ追記する）、1件ごとにメモ（備考）を
@@ -379,8 +384,13 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   末尾1文字を除いたもの」とちょうど一致したら不足の1文字を
   その位置へ補います。一致しなければ何もしないので、Enter
   確定・Esc 取消・候補と関係ない入力・選択の置き換えは
-  邪魔しません。1文字候補は Esc 取消と区別できないため
-  対象外で、Windows 限定です。WireTrace 有効時は補完を
+  邪魔しません。1文字候補（川・小など）は本文照合が
+  使えないため、候補が空になった直後に新しい変換が
+  始まる・次の文字が本文へ入る・Enter 確定キーが届く、
+  のいずれかを証拠とし、Esc・Backspace・Delete キーが
+  届いていれば取消として補いません。証拠があっても猶予
+  120ms 待って通常の確定挿入が届いていなければ補います。
+  Windows 限定です。WireTrace 有効時は補完を
   `IME COMPLETE` として記録します。テストは
   `tests/test_stage162.gd`。
 - **移動キー送信の Philly 式化**（第163段）: 連打が遅く
@@ -541,6 +551,8 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   誤発火させず即時表示します。7x7・11x11・21x15 全部
   共通です。テストは `tests/test_stage173.gd`（第172段の
   テストは外周フェード前提だったため置き換えて削除）。
+- **v1.0.8**（2027-01-01）: 下の Philly 差分項目（第177段）と
+  IME 1文字候補の補完・更新確認の常時 ON をまとめた版です。
 - **v1.0.7**（2027-01-01）: 下の第175段（起動時の自動更新
   確認の無効化トグル。push 済み・未リリースだった分）と
   第176段（話しかけるを H に戻し Alt+H も残す、地名表示の
@@ -562,6 +574,26 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   メニュー文字サイズ固定にし、看板などに出る裸の画像 URL
   もログ行内に画像で出るようにしました。テストは
   `tests/test_stage176.gd`。
+- **Philly 差分項目**（第177段、v1.0.8）: 鑑定リストの
+  ソートボタン（安定ソート重ねがけ・履歴・リセット）、
+  タスクバー / Dock 点滅の拡張（前面でない時の裏タブ・
+  重要行、`FlashRegexp.ini`、`NotFlashRegexp.ini` 優先、
+  スロットル）、ログ保存場所の2択（ログフォルダ /
+  キャラフォルダ）、音声 URL 再生（`/*snd=URL*/` タグと
+  SoundFile の URL、ダウンロード＋ディスクキャッシュ、
+  5MiB・15秒・同時2件、裸 URL は再生しない）。削除フィルタ
+  （LogDeleteRegexp.ini）と SoundRegexp / SoundFile は
+  実装済みを確認し、メニュー案内とマニュアル原稿へ追記
+  しました。テストは `tests/test_stage177.gd`。
+- **IME 1文字候補の補完・更新確認の常時 ON**（v1.0.8）:
+  一文字変換（川・小など）で文字が消える件へ、上の
+  第162段の補完ガードを1文字候補へ広げました（証拠と
+  取消キーの区別は同項参照）。あわせて起動時の自動更新
+  確認は常時 ON とし、ツールメニューのトグル（アイコンが
+  NOIMG だった項目）と `[Update] AutoCheck` 設定を廃止
+  しました（旧 ini の値は読み捨てます）。手動の
+  「更新を確認」は残ります。テストは
+  `tests/test_stage162.gd` と `tests/test_stage175.gd`。
 - **ログ色 D 案と窓の不透明度**（第174段、v1.0.6）:
   フロートするログ／チャット窓の地を真っ黒から #171b23 へ
   変え、青 #7aa8ff・赤 #ff7a6b など暗い色だけ明るくして
@@ -726,10 +758,24 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   しないため自動接続はしません）。
   ログの自動保存は、キャラごとに `user://Logs/` へテキスト
   （`.log`）か HTML（`.html`）で書き出します（保存先・on/off・
-  形式は設定に保存、既定は off）。削除フィルタは Philly の
-  `LogDeleteRegexp.ini` 互換の正規表現リストに合う行を、表示・
-  保存・未読の対象から外します（表示メニューで切替、既定は on、
-  戦闘演出の判定には使いません）。
+  形式は設定に保存、既定は off）。保存場所は表示メニューで
+  「ログフォルダ」（既定、`[Log] LogSaveDir`）と
+  「キャラフォルダ」（`.phirc` のある `<表示名>.chara` の中、
+  `[Log] LogSavePlace`、第177段）の2択にでき、自動保存・
+  手動保存とも従います。キャラフォルダが特定できない
+  キャラはログフォルダへフォールバックします。
+  削除フィルタは Philly の `LogDeleteRegexp.ini` 互換の
+  正規表現リストに合う行を、表示と保存（自動・手動とも）の
+  対象から外します（表示メニュー「削除フィルタ」で切替、
+  既定は on、戦闘演出・効果音の判定には使いません）。
+  タスクバー / Dock の点滅（第177段、`scripts/phi_flash_rules.gd`）は、
+  窓が前面でない時の裏タブの行と重要行（priv・パーティ・
+  他人の発言）、priv 受信（従来どおり）、`FlashRegexp.ini`
+  （前面でも点滅）と SoundFile の空ファイル名ルールで起き、
+  `NotFlashRegexp.ini` に合う行は最優先で点滅しません。
+  どちらも LogDeleteRegexp.ini と同じ形式で、設定フォルダ
+  （`user://`）→ Philly の `Config/` の順に読み、2秒の
+  スロットルで連打を抑えます。
   ログの右クリックメニューから、選択範囲を「タグ付き」「タグ無し」
   「時刻削除」「名前削除」「タグ無効化（`/*` → `／*`）」の5通りで
   写せます。ログへの時刻表示自体は付けていません（時刻削除は、
@@ -887,10 +933,19 @@ Ctrl+Enter のパーティー発言（`[Edit]`）、priv ウィンドウの自�
   合った行と同じ番号の `SoundFile.ini` のファイルを鳴らします
   （`scripts/phi_se_rules.gd`）。ファイル名が空なら鳴らさず
   ウィンドウへ注意を促します（Philly のタスクバーフラッシュ
-  相当）。設定ファイルはログ削除フィルタと同じ順
-  （`user://` → Philly の `Config/` → 埋め込み既定）で読み、
-  既定は説明文だけでルールはありません（Philly の同梱サンプル
-  と同じく、実質無音）。音ファイルは Philly ルート相対か
+  相当。点滅の判定は第177段で NotFlashRegexp と
+  スロットルを通します）。設定ファイルはログ削除フィルタと
+  同じ順（`user://` → Philly の `Config/` → 埋め込み既定）で
+  読み、ファイルが無ければ同梱 `sound/se/*.wav` の既定
+  ルールで鳴ります。SoundFile の値が `http://` / `https://`
+  の URL ならダウンロードして再生し（第177段）、ログ行の
+  `/*snd=URL*/` タグも同じ経路で鳴ります（裸の URL は
+  自動再生しません）。上限は1件5MiB・15秒・同時取得2件
+  （待ち行列8件）で、取得分は `user://SoundCache/` に
+  残して2回目以降を即時再生し、全体64MiBを超えたら
+  古い順に消します。失敗は無音です。表示メニュー
+  「音声URLを再生する」（`[Sound] SoundUrlPlay`、既定 on）で
+  切れます。音ファイルは Philly ルート相対か
   絶対パスで探し（`scripts/phi_sound_paths.gd`）、WAV は
   自前の読み込み（`scripts/phi_wav.gd`、PCM 8/16/24/32bit と
   float32）、OGG/MP3 は Godot の読み込みで再生します。同時に
@@ -1116,8 +1171,9 @@ scripts/
   phi_disp_magic.gd    #ex-disp-magic の解析と3段階の描画セル
   phi_chara_state.gd   状態コードから状態アイコンの対応表
   phi_se_rules.gd      効果音の正規表現ルール（SoundRegexp/SoundFile.ini）
+  phi_flash_rules.gd   タスクバー点滅の判定（Flash/NotFlashRegexp.ini）
   phi_sound_paths.gd   音ファイルとサウンドフォントの場所探し
-  phi_wav.gd           WAV の読み込み（PCM/float32）
+  phi_wav.gd           WAV の読み込み（PCM/float32）と音声 URL の復号・snd タグ
   phi_bgm_player.gd    BGM プレイヤー（MIDI と音声ファイル、ループ・速度・一時停止）
   phi_sound_engine.gd  効果音の再生と BGM の橋渡し
   phi_mouse.gd         マウスの方向・移動変換・向き変更（純粋ロジック）
@@ -1178,8 +1234,8 @@ is code-signed.
 
 NeoPHI connects to game servers specified by the user. At startup it
 checks GitHub (api.github.com) for the latest release; this automatic
-check can be turned off in the Tools menu ("起動時に更新を自動確認"),
-and a manual check remains available. When the user runs the
+check always runs at startup and cannot be turned off, and a manual
+check is also available in the Tools menu. When the user runs the
 update-download (unew) feature, it fetches asset packs from tofup.net.
 Images linked by the game server are fetched from the URLs the server
 provides. No other information is transferred to other networked systems.

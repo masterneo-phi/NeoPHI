@@ -164,6 +164,73 @@ func entries_sorted() -> Array:
 	return out
 
 
+## 一覧のソートキー (第177段)。窓のソートボタンと対応する。
+## アイテム側は属性=Fn、効果=Effect として同じキーで並ぶ。
+const SORT_KEYS := ["name", "length", "attribute", "effect",
+		"world", "area", "date"]
+const SORT_LABELS := {
+	"name": "名前", "length": "文字数", "attribute": "属性",
+	"effect": "効果", "world": "世界", "area": "エリア",
+	"date": "登録日時",
+}
+
+
+static func sort_label(key: String) -> String:
+	return str(SORT_LABELS.get(key, key))
+
+
+static func sort_entries(entries: Array, kind: String, key: String) -> Array:
+	## 現在の並びへ安定ソートを1回重ねる。GDScript の
+	## sort_custom の安定性に頼らず、同点は現在の添字で
+	## 決める。属性・効果・世界・エリア・登録日時は、値の
+	## 無いものを後ろへ回す (記録の無い行が先頭を占めない
+	## ように)。元の配列は変えない。
+	var decorated: Array = []
+	for i in range(entries.size()):
+		var e: Dictionary = entries[i]
+		decorated.append({"entry": e, "index": i,
+				"value": _sort_value(e, kind, key)})
+	decorated.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var va: Variant = a["value"]
+		var vb: Variant = b["value"]
+		if va is int and vb is int:
+			if int(va) != int(vb):
+				return int(va) < int(vb)
+		else:
+			var sa := str(va)
+			var sb := str(vb)
+			if sa.is_empty() != sb.is_empty():
+				return sb.is_empty()
+			if sa != sb:
+				return sa < sb
+		return int(a["index"]) < int(b["index"]))
+	var out: Array = []
+	for item in decorated:
+		out.append(item["entry"])
+	return out
+
+
+static func _sort_value(e: Dictionary, kind: String, key: String) -> Variant:
+	match key:
+		"length":
+			return str(e.get("name", "")).length()
+		"attribute", "effect":
+			var fields := _magic_fields(e) if kind == KIND_MAGIC \
+					else _item_fields(e)
+			if key == "attribute":
+				return str(fields.get("属性", "")).strip_edges()
+			return str(fields.get("効果",
+					fields.get("Effect", ""))).strip_edges()
+		"world":
+			return str(e.get("world", "")).strip_edges()
+		"area":
+			return str(e.get("area", "")).strip_edges()
+		"date":
+			return str(e.get("date", "")).strip_edges()
+		_:
+			return str(e.get("name", ""))
+
+
 func entry(name: String) -> Dictionary:
 	## 名前で引く (同名複数件なら最初の1件)。
 	var id := _find_id(name)
@@ -788,7 +855,7 @@ func _philly_row(category: String, e: Dictionary) -> Array:
 	return row
 
 
-func _magic_fields(e: Dictionary) -> Dictionary:
+static func _magic_fields(e: Dictionary) -> Dictionary:
 	var text := str(e.get("text", ""))
 	return {"名前": str(e.get("name", "")),
 			"威力": _value_after(text, "Power"),
@@ -800,7 +867,7 @@ func _magic_fields(e: Dictionary) -> Dictionary:
 			"備考": str(e.get("note", ""))}
 
 
-func _item_fields(e: Dictionary) -> Dictionary:
+static func _item_fields(e: Dictionary) -> Dictionary:
 	var text := str(e.get("text", ""))
 	var lines := text.split("\n")
 	var type_name := ""

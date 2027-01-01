@@ -41,6 +41,13 @@ extends RefCounted
 ##   LogSaveTextWithTime … ログの自動保存(第4段。Philly.ini 互換)。
 ## [Log] LogDeleteFilter … 削除フィルタを使うか(第4段。Philly には
 ##   on/off が無いが、NeoPHI では切り替えられるようにした)。
+## [Log] LogSavePlace … ログの保存場所の選び方 (第177段)。
+##   "log" は LogSaveDir のフォルダ、"chara" はキャラフォルダ
+##   (.phirc のある <表示名>.chara) の中。キャラフォルダが
+##   特定できないキャラは "log" へフォールバックする。
+## [Sound] SoundUrlPlay … ログ行の /*snd=URL*/ タグと
+##   SoundFile.ini の URL をダウンロードして再生するか
+##   (第177段、既定 on。裸の URL は自動再生しない)。
 ## [Tab] LoadTabSession, MClickTabClose … タブセッションの復元と
 ##   中クリックで閉じるか(第4段。Philly.ini 互換)。
 ## [Shortcut] FuncKeyMagicFix, MagicF01〜F07, ShortcutF08〜F12,
@@ -52,8 +59,8 @@ extends RefCounted
 ## [Priv] PopupPrivForm … priv を受けたら priv ウィンドウを出すか。
 ## [Sound] SoundPlay, PlayBgm, PlayBgmDeactivate … 効果音と BGM
 ##   (第5段。Philly.ini 互換)。
-## [Update] AutoCheck … 起動時の自動更新確認 (GitHub) をするか。
-##   off でもメニューの「更新を確認」手動確認はできる。
+## 起動時の自動更新確認 (GitHub) は常時 on で設定項目は
+##   無い (旧 [Update] AutoCheck は読み捨てて保存し直さない)。
 
 const DEFAULT_PATH := "user://NeoPHI.ini"
 
@@ -216,6 +223,9 @@ var log_disp_time := true
 var log_image_disp := true
 ## 自動保存の保存先フォルダ(Philly の Logs/ 相当)。
 var log_save_dir := PhiLogFile.DEFAULT_DIR
+## ログの保存場所の選び方。"log" (既定、従来どおり
+## log_save_dir) か "chara" (キャラフォルダの中)。
+var log_save_place := "log"
 ## HTML で保存するか(Philly LogSaveHtml。off ならテキスト)。
 var log_save_html := true
 ## テキストで保存するときにタグを削除するか(Philly LogSaveDeleteTag)。
@@ -253,6 +263,9 @@ var dialog_for_return := true
 var popup_priv_form := true
 ## ログ行に正規表現が合ったら効果音を鳴らすか(Philly SoundPlay)。
 var sound_play := true
+## 音声 URL (/*snd=URL*/ タグと SoundFile.ini の URL) を
+## ダウンロードして再生するか (第177段、既定 on)。
+var sound_url_play := true
 ## BGM を鳴らすか(Philly PlayBgm)。
 var play_bgm := true
 ## 超魔法メニューを、マスター (EXP 99999999) でなくても出すか
@@ -261,9 +274,6 @@ var master_magic_always := false
 ## アプリがアクティブでない時も BGM を鳴らすか
 ## (Philly PlayBgmDeactivate。off なら非アクティブで一時停止)。
 var play_bgm_deactivate := false
-## 起動時に GitHub へ自動で更新確認するか (既定 on)。
-## ツールメニューの「起動時に更新を自動確認」で切り替える。
-var auto_update_check := true
 
 
 func split_offset_for(total_width: int, separation: float) -> int:
@@ -312,6 +322,7 @@ func reset() -> void:
 	log_disp_time = true
 	log_image_disp = true
 	log_save_dir = PhiLogFile.DEFAULT_DIR
+	log_save_place = "log"
 	log_save_html = true
 	log_save_delete_tag = false
 	log_save_text_with_time = true
@@ -330,6 +341,7 @@ func reset() -> void:
 	dialog_for_return = true
 	popup_priv_form = true
 	sound_play = true
+	sound_url_play = true
 	play_bgm = true
 	play_bgm_deactivate = false
 	master_magic_always = false
@@ -438,6 +450,7 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	log_image_disp = bool(cfg.get_value("Log", "LogImageDisp", true))
 	var lsd := str(cfg.get_value("Log", "LogSaveDir", PhiLogFile.DEFAULT_DIR)).strip_edges()
 	log_save_dir = lsd if not lsd.is_empty() else PhiLogFile.DEFAULT_DIR
+	log_save_place = "chara" if str(cfg.get_value("Log", "LogSavePlace", "log")).strip_edges().to_lower() == "chara" else "log"
 	log_save_html = bool(cfg.get_value("Log", "LogSaveHtml", true))
 	log_save_delete_tag = bool(cfg.get_value("Log", "LogSaveDeleteTag", false))
 	log_save_text_with_time = bool(cfg.get_value("Log", "LogSaveTextWithTime", true))
@@ -460,8 +473,8 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	dialog_for_return = bool(cfg.get_value("Input", "DialogForReturn", true))
 	popup_priv_form = bool(cfg.get_value("Priv", "PopupPrivForm", true))
 	sound_play = bool(cfg.get_value("Sound", "SoundPlay", true))
+	sound_url_play = bool(cfg.get_value("Sound", "SoundUrlPlay", true))
 	play_bgm = bool(cfg.get_value("Sound", "PlayBgm", true))
-	auto_update_check = bool(cfg.get_value("Update", "AutoCheck", true))
 	master_magic_always = bool(cfg.get_value("MasterMagic", "MasterMagicMenu", false))
 	play_bgm_deactivate = bool(cfg.get_value("Sound", "PlayBgmDeactivate", false))
 	return true
@@ -515,6 +528,7 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Log", "LogDispTime", log_disp_time)
 	cfg.set_value("Log", "LogImageDisp", log_image_disp)
 	cfg.set_value("Log", "LogSaveDir", log_save_dir)
+	cfg.set_value("Log", "LogSavePlace", "chara" if log_save_place == "chara" else "log")
 	cfg.set_value("Log", "LogSaveHtml", log_save_html)
 	cfg.set_value("Log", "LogSaveDeleteTag", log_save_delete_tag)
 	cfg.set_value("Log", "LogSaveTextWithTime", log_save_text_with_time)
@@ -535,8 +549,8 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Input", "DialogForReturn", dialog_for_return)
 	cfg.set_value("Priv", "PopupPrivForm", popup_priv_form)
 	cfg.set_value("Sound", "SoundPlay", sound_play)
+	cfg.set_value("Sound", "SoundUrlPlay", sound_url_play)
 	cfg.set_value("Sound", "PlayBgm", play_bgm)
-	cfg.set_value("Update", "AutoCheck", auto_update_check)
 	cfg.set_value("Sound", "PlayBgmDeactivate", play_bgm_deactivate)
 	cfg.set_value("MasterMagic", "MasterMagicMenu", master_magic_always)
 	# 診断用の WireTrace は、設定保存で消えると次回起動から

@@ -4,8 +4,15 @@ extends SceneTree
 ## 2文字以上の変換候補が空になり、直後に新しい変換が始まり
 ## (自動確定)、本文へ候補-末尾1文字だけ入ったら、不足の
 ## 1文字を補う。Enter 確定 (候補が全部入る)、Esc 取消
-## (本文挿入なし)、1文字候補、候補と関係ない挿入、選択の
-## 置き換え、ガード無効時では補わない。
+## (本文挿入なし)、候補と関係ない挿入、選択の置き換え、
+## ガード無効時では補わない。1文字候補 (川・小など) は
+## 候補-末尾1文字が空で本文照合が使えないため、候補が
+## 空になった直後 (60ms 以内) に新しい変換が始まる /
+## 次の文字が本文へ入る / Enter 確定キーが届いた、の
+## いずれかを自動確定・確定の証拠とし、Esc・Backspace・
+## Delete キーが届いていれば取消として補わない。証拠が
+## あっても通常の確定挿入が遅れて届く場合に備え、猶予
+## (120ms) 待って本文へ候補が入っていなければ補う。
 ## 実 IME は headless で再現できないため、変換遷移は
 ## _ime_guard_note_change の直接呼び出し、本文挿入は
 ## insert_text_at_caret で模す。Windows 限定ゲートは
@@ -52,6 +59,10 @@ func _make_tab() -> PhiCharacter:
 
 func _reset(tab: PhiCharacter, text: String, caret_col: int = -1) -> void:
 	tab.call("_ime_complete_clear")
+	if tab.has_method("_ime_single_clear"):
+		tab.call("_ime_single_clear")
+	tab.set("_ime_cancel_key_msec", -100000)
+	tab.set("_ime_enter_key_msec", -100000)
 	tab.set("_ime_complete_last_inserted", "")
 	tab.set("_ime_guard_last_ime_text", "")
 	tab.input_box.text = text
@@ -65,6 +76,13 @@ func _ime(tab: PhiCharacter, texts: Array) -> void:
 	for t in texts:
 		tab.call("_ime_guard_note_change", t, Time.get_ticks_msec(),
 			"notify")
+
+
+func _key(tab: PhiCharacter, keycode: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = keycode
+	ev.pressed = true
+	tab.note_input_key(ev)
 
 
 func _insert(tab: PhiCharacter, text: String) -> void:
@@ -161,20 +179,103 @@ func _run() -> void:
 	await process_frame
 	check_eq(tab.input_box.text, "abc連", "s162 expired match not completed")
 
-	# (7) 1文字候補は対象外 (Esc 取消と区別できない)。
+	# (7) 1文字候補の自動確定: 候補が空になり直後に新しい
+	# 変換が始まり、本文へ何も入らなければ候補を補う
+	# (Kimiki 報告「小」「川」など一文字変換で消える)。
 	_reset(tab, "abc")
-	_ime(tab, ["かん", "漢", "", "ｄ"])
-	await process_frame
-	await process_frame
-	check_eq(tab.input_box.text, "abc", "s162 single char candidate not completed")
+	_ime(tab, ["かわ", "川", "", "ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川", "s162 single char auto commit completed")
+	check_eq(tab.input_box.get_caret_column(), 4, "s162 single caret after completion")
 
-	# (8) 候補の編集 (魔法->魔) を経た確定では補わない。
+	# (7b) 1文字候補の Esc 取消: Esc キーが届いていれば、
+	# 直後に新しい変換が始まっても補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川"])
+	_key(tab, KEY_ESCAPE)
+	_ime(tab, ["", "ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc", "s162 single esc cancel not completed")
+
+	# (7c) Esc キーが届かない環境でも、取消後に間を置いて
+	# 打ち直した場合は証拠の窓 (60ms) を過ぎるので補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", ""])
+	await create_timer(0.15).timeout
+	_ime(tab, ["ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc", "s162 single slow retype not completed")
+
+	# (7d) 1文字候補が通常どおり本文へ入れば二重にしない。
+	# 新しい変換開始の後に遅れて入る形でも同じ。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", "", "ｄ"])
+	_insert(tab, "川")
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川", "s162 single normal arrival not duplicated")
+
+	# (7e) 1文字候補の Enter 確定で本文へ入らなかった形:
+	# Enter キーが証拠になり、新しい変換が始まらなくても補う。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川"])
+	_key(tab, KEY_ENTER)
+	_ime(tab, [""])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川", "s162 single enter commit completed")
+
+	# (7f) Backspace で候補を消した取消では補わない。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川"])
+	_key(tab, KEY_BACKSPACE)
+	_ime(tab, ["", "ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc", "s162 single backspace cancel not completed")
+
+	# (7g) 次が句読点で新しい変換が始まらない自動確定:
+	# 句読点の本文挿入が証拠になり、その前へ補う。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", ""])
+	_insert(tab, "、")
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川、", "s162 single punctuation follow completed")
+
+	# (7h) 候補が空になる遷移を見逃し、次の変換 (ローマ字)
+	# へ直接移った形でも補う。候補の入替 (川->側) では
+	# 補わず、入替後の候補が自動確定したらその候補を補う。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", "ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川", "s162 single coalesced transition completed")
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", "側", "", "ｄ"])
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc側", "s162 single candidate swap then completed")
+
+	# (7i) 1文字候補の取消後に候補と関係ない確定が入っても
+	# 補わない (証拠の窓を過ぎた挿入は証拠にしない)。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", ""])
+	await create_timer(0.15).timeout
+	_insert(tab, "ド")
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abcド", "s162 single unrelated late insertion kept")
+
+	# (7j) 猶予が過ぎる前に補完を試みても補わない
+	# (遅れて届く通常挿入と二重にしないため)。
+	_reset(tab, "abc")
+	_ime(tab, ["かわ", "川", "", "ｄ"])
+	tab.call("_ime_single_try_complete")
+	check_eq(tab.input_box.text, "abc", "s162 single not completed before grace")
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc川", "s162 single completed after grace")
+
+	# (8) 候補の編集 (魔法->魔) を経た確定が本文へ入れば
+	# 二重にしない (1文字候補の猶予内に届いた挿入が優先)。
 	_reset(tab, "abc")
 	_ime(tab, ["まほう", "魔法", "魔", "", "ｘ"])
 	_insert(tab, "魔")
-	await process_frame
-	await process_frame
-	check_eq(tab.input_box.text, "abc魔", "s162 edited candidate not completed")
+	await create_timer(0.3).timeout
+	check_eq(tab.input_box.text, "abc魔", "s162 edited candidate not duplicated")
 
 	# (9) 選択範囲の置き換え (削除を伴う変化) では補わない。
 	_reset(tab, "abc")

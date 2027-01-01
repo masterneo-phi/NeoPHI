@@ -11,6 +11,15 @@ extends Node
 ##
 ## BGM: PhiBgmPlayer への橋渡し。どのタブの曲を鳴らすかの
 ## 判断はメイン画面が行う。
+##
+## 音声 URL (第177段): ログ行の `/*snd=URL*/` タグと、
+## SoundFile.ini に書かれた URL を、ダウンロードしてから
+## 再生する (Godot に届きながらの再生は無いので、短い音声
+## 前提で取得完了後に鳴らす)。取得したバイト列は
+## user://SoundCache へ残し、2回目以降は即時再生する。
+## 上限は1件 5MiB・15秒・同時取得2件 (待ち行列は8件まで、
+## 超えた分は無音で捨てる)。失敗は無音で、ログは汚さない。
+## 裸の URL は自動再生しない (タグ形式だけ)。
 
 signal se_requested(path: String)
 ## 効果音が鳴り始めた / 鳴り終わった (サウンドテストの
@@ -18,12 +27,29 @@ signal se_requested(path: String)
 signal se_started(path: String)
 signal se_finished(path: String)
 signal flash_requested
+## 空ファイル名ルールに合った行 (NotFlashRegexp の判定用)。
+## 点滅そのものはメイン画面が PhiFlashRules で決める。
+signal flash_line_requested(line: String)
+## 音声 URL の再生開始 / 失敗 (確認・テスト用)。
+signal sound_url_started(url: String)
+signal sound_url_failed(url: String)
 
 ## 同時に鳴らせる効果音の数。
 const SE_CHANNELS := 4
 ## 効果音の音量 (dB)。合成波形の効果音は BGM (MIDI) より大きく
 ## 聞こえるので、振幅で 1/4 程度に落とす (ユーザーの指定)。
 const SE_VOLUME_DB := -12.0
+## 音声 URL の上限 (第177段)。画像 (2MiB) より音声は
+## 大きくなりがちなので 5MiB、待ちは画像と同じ15秒。
+const SOUND_URL_MAX_BYTES := 5 * 1024 * 1024
+const SOUND_URL_TIMEOUT_SEC := 15.0
+const SOUND_URL_MAX_CONCURRENT := 2
+const SOUND_URL_MAX_QUEUE := 8
+## ディスクキャッシュ全体の上限。超えたら古い順に消す。
+const SOUND_CACHE_MAX_BYTES := 64 * 1024 * 1024
+const SOUND_CACHE_DIR := "user://SoundCache"
+## 取得に失敗した URL を再試行しない間隔 (ms)。
+const SOUND_URL_FAIL_COOLDOWN_MSEC := 60000
 
 var _config: PhiConfig = null
 var _roots: Array = []
@@ -33,6 +59,12 @@ var _se_players: Array[AudioStreamPlayer] = []
 var _se_streams: Dictionary = {} # path -> AudioStream(読めなかったら null)
 var _se_next := 0
 var _se_playing_paths: Array[String] = [] # チャンネルごとの再生中パス
+## 音声 URL のキャッシュ置き場 (テストで差し替えられる)。
+var sound_cache_dir := SOUND_CACHE_DIR
+var _url_streams: Dictionary = {} # url -> AudioStream
+var _url_requests: Dictionary = {} # url -> HTTPRequest
+var _url_queue: Array[String] = []
+var _url_failed_at: Dictionary = {} # url -> 失敗時刻 (msec)
 
 
 func _init() -> void:
@@ -80,7 +112,11 @@ func play_se_for_line(line: String) -> void:
 		return
 	if bool(entry["flash"]):
 		flash_requested.emit()
-		DisplayServer.window_request_attention()
+		flash_line_requested.emit(line)
+		return
+	if PhiWav.is_http_url(str(entry["file"])):
+		# SoundFile.ini の値が URL ならダウンロードして再生。
+		play_sound_url(str(entry["file"]).strip_edges())
 		return
 	var path := PhiSoundPaths.resolve_se(str(entry["file"]), _roots)
 	if path.is_empty():
@@ -94,6 +130,9 @@ func play_se_entry(entry: String) -> void:
 	## など、クライアント側の出来事用)。表記は SoundFile.ini と
 	## 同じ (ルートからの相対か絶対)。
 	if _config == null or not _config.sound_play:
+		return
+	if PhiWav.is_http_url(entry):
+		play_sound_url(entry.strip_edges())
 		return
 	var path := PhiSoundPaths.resolve_se(entry, _roots)
 	if path.is_empty():
@@ -109,6 +148,10 @@ func _play_se(path: String) -> void:
 		_se_streams[path] = stream
 	if stream == null:
 		return
+	_play_stream(stream, path)
+
+
+func _play_stream(stream: AudioStream, label: String) -> void:
 	var ch := _se_next
 	_se_next = (_se_next + 1) % _se_players.size()
 	var player := _se_players[ch]
@@ -119,9 +162,180 @@ func _play_se(path: String) -> void:
 		se_finished.emit(prev)
 	player.stream = stream
 	player.play()
-	_se_playing_paths[ch] = path
-	se_started.emit(path)
+	_se_playing_paths[ch] = label
+	se_started.emit(label)
 
+
+# -- 音声 URL (第177段) ------------------------------------------------------
+
+func play_sound_urls_for_line(raw_line: String) -> void:
+	## ログ行の `/*snd=URL*/` タグを全部再生する。
+	## 裸の URL は対象にしない (PhiWav.extract_snd_urls)。
+	for url in PhiWav.extract_snd_urls(raw_line):
+		play_sound_url(url)
+
+
+func play_sound_url(url: String) -> void:
+	## 音声 URL を1件再生する。キャッシュ (メモリ→ディスク)
+	## にあれば即時、無ければダウンロードしてから鳴らす。
+	## 失敗・上限超過・設定 off はすべて無音。
+	if _config == null or not _config.sound_play \
+			or not _config.sound_url_play:
+		return
+	if not PhiWav.is_http_url(url):
+		return
+	se_requested.emit(url)
+	if _url_streams.has(url):
+		_play_stream(_url_streams[url], url)
+		sound_url_started.emit(url)
+		return
+	var cached := _load_cached_url(url)
+	if cached != null:
+		_url_streams[url] = cached
+		_play_stream(cached, url)
+		sound_url_started.emit(url)
+		return
+	if _url_requests.has(url) or _url_queue.has(url):
+		return # 取得中・待ち行列にある分で1回鳴る
+	var failed_at := int(_url_failed_at.get(url, -1))
+	if failed_at >= 0 and Time.get_ticks_msec() - failed_at \
+			< SOUND_URL_FAIL_COOLDOWN_MSEC:
+		return
+	if _url_requests.size() >= SOUND_URL_MAX_CONCURRENT:
+		if _url_queue.size() < SOUND_URL_MAX_QUEUE:
+			_url_queue.append(url)
+		return
+	_start_url_download(url)
+
+
+func sound_url_state(url: String) -> String:
+	## 音声 URL の状態 (テスト・確認用):
+	## cached/loading/queued/failed/""。
+	if _url_streams.has(url) or FileAccess.file_exists(_cache_path(url)):
+		return "cached"
+	if _url_requests.has(url):
+		return "loading"
+	if _url_queue.has(url):
+		return "queued"
+	if _url_failed_at.has(url):
+		return "failed"
+	return ""
+
+
+func _cache_path(url: String) -> String:
+	var ext := PhiWav.url_audio_ext(url)
+	var name := url.sha256_text() + ("." + ext if not ext.is_empty() else ".bin")
+	return sound_cache_dir.path_join(name)
+
+
+func _load_cached_url(url: String) -> AudioStream:
+	var path := _cache_path(url)
+	if not FileAccess.file_exists(path):
+		return null
+	var data := FileAccess.get_file_as_bytes(path)
+	if data == null or data.is_empty() or data.size() > SOUND_URL_MAX_BYTES:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		return null
+	var stream := PhiWav.decode_audio_buffer(data, PhiWav.url_audio_ext(url))
+	if stream == null:
+		# 読めないキャッシュは消して取り直させる。
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	return stream
+
+
+func _start_url_download(url: String) -> void:
+	var req := HTTPRequest.new()
+	req.body_size_limit = SOUND_URL_MAX_BYTES
+	req.max_redirects = 5
+	req.timeout = SOUND_URL_TIMEOUT_SEC
+	req.request_completed.connect(_on_url_downloaded.bind(url))
+	add_child(req)
+	_url_requests[url] = req
+	if req.request(url, ["User-Agent: NeoPHI"]) != OK:
+		_url_requests.erase(url)
+		req.queue_free()
+		_mark_url_failed(url)
+		_pump_url_queue()
+
+
+func _on_url_downloaded(result: int, response_code: int,
+		_headers: PackedStringArray, body: PackedByteArray,
+		url: String) -> void:
+	var req: Variant = _url_requests.get(url, null)
+	_url_requests.erase(url)
+	if req != null and is_instance_valid(req):
+		req.queue_free()
+	var stream: AudioStream = null
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200 \
+			and not body.is_empty() and body.size() <= SOUND_URL_MAX_BYTES:
+		stream = PhiWav.decode_audio_buffer(body, PhiWav.url_audio_ext(url))
+	if stream == null:
+		_mark_url_failed(url)
+	else:
+		_url_failed_at.erase(url)
+		_store_cached_url(url, body)
+		_url_streams[url] = stream
+		# 取得の間に設定が切られていたら鳴らさない。
+		if _config != null and _config.sound_play and _config.sound_url_play:
+			_play_stream(stream, url)
+			sound_url_started.emit(url)
+	_pump_url_queue()
+
+
+func _mark_url_failed(url: String) -> void:
+	_url_failed_at[url] = Time.get_ticks_msec()
+	sound_url_failed.emit(url)
+
+
+func _pump_url_queue() -> void:
+	while not _url_queue.is_empty() \
+			and _url_requests.size() < SOUND_URL_MAX_CONCURRENT:
+		var next_url: String = _url_queue.pop_front()
+		if _url_streams.has(next_url):
+			_play_stream(_url_streams[next_url], next_url)
+			sound_url_started.emit(next_url)
+			continue
+		_start_url_download(next_url)
+
+
+func _store_cached_url(url: String, body: PackedByteArray) -> void:
+	DirAccess.make_dir_recursive_absolute(
+			ProjectSettings.globalize_path(sound_cache_dir))
+	var file := FileAccess.open(_cache_path(url), FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_buffer(body)
+	file.close()
+	_prune_sound_cache()
+
+
+func _prune_sound_cache() -> void:
+	## キャッシュ全体が上限を超えたら古い順に消す。
+	var dir := DirAccess.open(sound_cache_dir)
+	if dir == null:
+		return
+	var files: Array = []
+	var total := 0
+	for name in dir.get_files():
+		var path := sound_cache_dir.path_join(name)
+		var size := 0
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			size = int(f.get_length())
+			f.close()
+		total += size
+		files.append({"path": path, "size": size,
+				"mtime": int(FileAccess.get_modified_time(path))})
+	if total <= SOUND_CACHE_MAX_BYTES:
+		return
+	files.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["mtime"]) < int(b["mtime"]))
+	for item in files:
+		if total <= SOUND_CACHE_MAX_BYTES:
+			break
+		DirAccess.remove_absolute(
+				ProjectSettings.globalize_path(str(item["path"])))
+		total -= int(item["size"])
 
 # -- BGM の橋渡し ------------------------------------------------------------
 
