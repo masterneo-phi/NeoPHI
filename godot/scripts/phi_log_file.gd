@@ -3,6 +3,7 @@ extends RefCounted
 ## ログの自動保存。Philly の `SrcLink/LogFile` にあたる。
 ##
 ## キャラクターごとに `Logs/<名前>_<YYYYMMDD>.log`(テキスト)か
+## (名前はキャラフォルダが分かればフォルダ名。file_base_name 参照)
 ## `.html` に追記する。Philly と同じく日付単位のファイルで、
 ## 日付が変わると次のファイルに移る (Philly の classLogFile は
 ## 既定 ftfDaily で、ファイル名の %s に yyyymmdd が入る)。
@@ -30,6 +31,20 @@ static func sanitize_name(char_name: String) -> String:
 		return "character"
 	return out
 
+
+static func file_base_name(char_name: String, chara_folder: String) -> String:
+	## ログファイル名の頭。同名キャラを複数フォルダで使う形
+	## (01_Test.chara / 02_Test.chara) でも混ざらないよう、
+	## キャラフォルダが分かればフォルダ名 (.chara を除く) を
+	## 使う。分からなければキャラ名のまま (従来どおり)。
+	var folder := chara_folder.strip_edges().trim_suffix("/").trim_suffix("\\")
+	if not folder.is_empty():
+		var base := folder.get_file()
+		if base.to_lower().ends_with(".chara"):
+			base = base.left(base.length() - ".chara".length())
+		if not base.strip_edges().is_empty():
+			return sanitize_name(base)
+	return sanitize_name(char_name)
 
 static func date_stamp() -> String:
 	## `YYYYMMDD`(自動保存のファイル名用)。

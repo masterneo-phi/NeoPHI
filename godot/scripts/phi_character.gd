@@ -5574,6 +5574,7 @@ func _save_log_line(prefix: String, plain_line: String, raw_line: String) -> voi
 	var char_name := _player_name
 	if char_name.is_empty():
 		char_name = "%s_%d" % [host, port] if not host.is_empty() else "character"
+	char_name = PhiLogFile.file_base_name(char_name, chara_folder)
 	# 保存先が変わったら、先に溜まっている分を書き出す。
 	var key: Array = [effective_log_dir(), char_name, _config.log_save_html]
 	if key != _save_key:
@@ -5621,6 +5622,7 @@ func save_log_buffer() -> String:
 	var char_name := _player_name
 	if char_name.is_empty():
 		char_name = "%s_%d" % [host, port] if not host.is_empty() else "character"
+	char_name = PhiLogFile.file_base_name(char_name, chara_folder)
 	return PhiLogFile.save_buffer(effective_log_dir(), char_name, _config.log_save_html, lines)
 
 

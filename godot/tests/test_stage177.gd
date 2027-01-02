@@ -416,6 +416,17 @@ func _run() -> void:
 	check(saved_path.begins_with("user://stage177_chara/logs/"),
 			"manual save into chara folder logs")
 	check(FileAccess.file_exists(saved_path), "manual save file exists")
+	# 同名キャラ対策: ファイル名の頭はキャラフォルダ名になる。
+	check(PhiLogFile.file_base_name("Test",
+			"user://chara/01_Test.chara") == "01_Test",
+			"log file base from folder 01")
+	check(PhiLogFile.file_base_name("Test",
+			"user://chara/02_Test.chara/") == "02_Test",
+			"log file base from folder 02")
+	check(PhiLogFile.file_base_name("Test", "") == "Test",
+			"log file base fallback char name")
+	check(saved_path.get_file().begins_with("stage177_chara_"),
+			"manual save named by folder")
 	# 自動保存もキャラフォルダの logs へ入る。
 	config.log_auto_save = true
 	tab.log_message("log", "stage177 autosave line")
