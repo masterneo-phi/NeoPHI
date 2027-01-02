@@ -275,6 +275,17 @@ var master_magic_always := false
 ## アプリがアクティブでない時も BGM を鳴らすか
 ## (Philly PlayBgmDeactivate。off なら非アクティブで一時停止)。
 var play_bgm_deactivate := false
+## クエストメモの候補自動検出 (既定 on)。種別ごとにも
+## 切れる。検出結果は候補止まりで、採用はプレイヤーの操作。
+var quest_memo_detect := true
+var quest_memo_detect_red := true
+var quest_memo_detect_item := true
+var quest_memo_detect_request := true
+## 候補を見つけた時に画面下で「クエストメモに入れますか？」
+## と聞くか (既定 on)。off でも候補はバッジと窓に溜まる。
+var quest_memo_popup := true
+## ピン留めした「今の目的」1行を地図の上に出すか (既定 on)。
+var quest_memo_objective := true
 
 
 func split_offset_for(total_width: int, separation: float) -> int:
@@ -346,6 +357,12 @@ func reset() -> void:
 	play_bgm = true
 	play_bgm_deactivate = false
 	master_magic_always = false
+	quest_memo_detect = true
+	quest_memo_detect_red = true
+	quest_memo_detect_item = true
+	quest_memo_detect_request = true
+	quest_memo_popup = true
+	quest_memo_objective = true
 
 
 func load_file(path: String = DEFAULT_PATH) -> bool:
@@ -478,6 +495,12 @@ func load_file(path: String = DEFAULT_PATH) -> bool:
 	play_bgm = bool(cfg.get_value("Sound", "PlayBgm", true))
 	master_magic_always = bool(cfg.get_value("MasterMagic", "MasterMagicMenu", false))
 	play_bgm_deactivate = bool(cfg.get_value("Sound", "PlayBgmDeactivate", false))
+	quest_memo_detect = bool(cfg.get_value("QuestMemo", "Detect", true))
+	quest_memo_detect_red = bool(cfg.get_value("QuestMemo", "DetectRed", true))
+	quest_memo_detect_item = bool(cfg.get_value("QuestMemo", "DetectItem", true))
+	quest_memo_detect_request = bool(cfg.get_value("QuestMemo", "DetectRequest", true))
+	quest_memo_popup = bool(cfg.get_value("QuestMemo", "Popup", true))
+	quest_memo_objective = bool(cfg.get_value("QuestMemo", "Objective", true))
 	return true
 
 
@@ -554,6 +577,12 @@ func save_file(path: String = DEFAULT_PATH) -> bool:
 	cfg.set_value("Sound", "PlayBgm", play_bgm)
 	cfg.set_value("Sound", "PlayBgmDeactivate", play_bgm_deactivate)
 	cfg.set_value("MasterMagic", "MasterMagicMenu", master_magic_always)
+	cfg.set_value("QuestMemo", "Detect", quest_memo_detect)
+	cfg.set_value("QuestMemo", "DetectRed", quest_memo_detect_red)
+	cfg.set_value("QuestMemo", "DetectItem", quest_memo_detect_item)
+	cfg.set_value("QuestMemo", "DetectRequest", quest_memo_detect_request)
+	cfg.set_value("QuestMemo", "Popup", quest_memo_popup)
+	cfg.set_value("QuestMemo", "Objective", quest_memo_objective)
 	# 診断用の WireTrace は、設定保存で消えると次回起動から
 	# 記録されなくなるため、有効な時だけ書き戻す。
 	if wire_trace:

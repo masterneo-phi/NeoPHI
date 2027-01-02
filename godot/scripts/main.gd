@@ -107,6 +107,12 @@ var _m7_item := -1
 var _m11_item := -1
 var _mturn_item := -1
 var _msolid_item := -1
+var _quest_detect_popup: PopupMenu = null
+var _quest_detect_item := -1
+var _quest_objective_popup: PopupMenu = null
+var _quest_objective_item := -1
+## QuestMemoRegexp.ini の中身 (依頼辞書への加算分)。タブへ渡す。
+var _quest_patterns_text := ""
 ## 音の司令塔(第5段)。全タブ共有で1つだけ持つ。
 var _sound_engine: PhiSoundEngine = null
 ## 窓のフォーカスを失って BGM を一時停止したか。
@@ -244,6 +250,8 @@ var _chara_viewer: PhiCharaViewer = null
 ## 鑑定リスト窓 (第147段)。アイテム用と魔法用で別々に持つ。
 var _detect_list_window: PhiAppraisalWindow = null
 var _analyze_list_window: PhiAppraisalWindow = null
+## クエストメモ窓。アクティブなタブのメモへ結び付ける。
+var _quest_memo_window: PhiQuestMemoWindow = null
 var _image_list: ItemList = null
 var _image_preview: TextureRect = null
 var _image_status: Label = null
@@ -537,6 +545,14 @@ func _build_menu_bar(root: VBoxContainer) -> void:
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_se_popup = popup
 				_se_item = popup.get_item_index(item_id)
+			elif action_name == "QuestMemoDetect":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_quest_detect_popup = popup
+				_quest_detect_item = popup.get_item_index(item_id)
+			elif action_name == "QuestMemoObjective":
+				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
+				_quest_objective_popup = popup
+				_quest_objective_item = popup.get_item_index(item_id)
 			elif action_name == "MasterMagicAlways":
 				popup.add_check_item(PhiActions.key_label(str(action["caption"])), item_id)
 				_mm_always_popup = popup
@@ -759,10 +775,12 @@ func _sync_chara_folder(tab: PhiCharacter) -> void:
 			entry = found2
 	if entry.is_empty():
 		tab.chara_folder = ""
+		tab.refresh_quest_binding()
 		return
 	var folder := str(entry["root"]).path_join(
 			str(entry["display_name"]) + PhiCharacters.ID_FOLDER_EXT)
 	tab.chara_folder = folder if DirAccess.open(folder) != null else ""
+	tab.refresh_quest_binding()
 
 
 func _on_tab_auto_register_ready(tab: PhiCharacter) -> void:
@@ -1249,6 +1267,7 @@ func _load_stage4_data() -> void:
 		_log_filter = PhiLogFilter.new()
 		_log_filter.load_text(filter_text)
 	_load_flash_data()
+	_quest_patterns_text = _load_config_text("QuestMemoRegexp.ini", "")
 	_tag_tree = PhiTagMenu.parse(_load_config_text("TagMenu.xml", PhiTagMenu.DEFAULT_XML))
 	_master_magic_data = PhiMasterMagic.parse(_load_config_text("MasterMagicMenu.xml", PhiMasterMagic.DEFAULT_XML))
 
@@ -1277,6 +1296,9 @@ func _load_config_text(file_name: String, default_text: String) -> String:
 
 func _reload_log_filter() -> void:
 	_load_flash_data()
+	_quest_patterns_text = _load_config_text("QuestMemoRegexp.ini", "")
+	for tab in _tabs:
+		tab.set_quest_patterns_text(_quest_patterns_text)
 	var filter_text := _load_config_text("LogDeleteRegexp.ini", "")
 	if filter_text.is_empty():
 		_log_filter = PhiLogFilter.default_filter()
@@ -1592,6 +1614,10 @@ func _update_action_states() -> void:
 		_se_popup.set_item_checked(_se_item, _config.sound_play)
 	if _mm_always_popup != null and _mm_always_item >= 0:
 		_mm_always_popup.set_item_checked(_mm_always_item, _config.master_magic_always)
+	if _quest_detect_popup != null and _quest_detect_item >= 0:
+		_quest_detect_popup.set_item_checked(_quest_detect_item, _config.quest_memo_detect)
+	if _quest_objective_popup != null and _quest_objective_item >= 0:
+		_quest_objective_popup.set_item_checked(_quest_objective_item, _config.quest_memo_objective)
 	if _map_mode_popup != null:
 		# 地図モードのチェックは設定(現在のモード)に合わせる。
 		if _m21_item >= 0:
@@ -1837,6 +1863,8 @@ func _create_tab() -> PhiCharacter:
 	tab.register_completed.connect(_on_tab_register_completed.bind(tab))
 	tab.auto_register_ready.connect(_on_tab_auto_register_ready.bind(tab))
 	tab.appraisal_changed.connect(_on_tab_appraisal_changed.bind(tab))
+	tab.set_quest_patterns_text(_quest_patterns_text)
+	tab.quest_memo_changed.connect(_on_tab_quest_memo_changed.bind(tab))
 	tab.screenshot_requested.connect(_save_screenshot)
 	_tab_container.add_child(tab)
 	_tabs.append(tab)
@@ -1999,6 +2027,8 @@ func _activate_tab(tab: PhiCharacter) -> void:
 		_bind_appraisal_window(_detect_list_window)
 	if _analyze_list_window != null and _analyze_list_window.visible:
 		_bind_appraisal_window(_analyze_list_window)
+	if _quest_memo_window != null and _quest_memo_window.visible:
+		_bind_quest_memo_window()
 	if _image_window != null and _image_window.visible:
 		_refresh_image_window()
 
@@ -2327,6 +2357,59 @@ func _on_tab_appraisal_changed(tab: PhiCharacter) -> void:
 			window.refresh()
 
 
+func _show_quest_memo_window() -> void:
+	## クエストメモ窓 (ツールメニュー / 専用ボタン / Alt+Q)。
+	if _quest_memo_window == null:
+		_quest_memo_window = PhiQuestMemoWindow.new()
+		_quest_memo_window.theme = _dialog_theme()
+		_quest_memo_window.transparent = true
+		_quest_memo_window.title_font = _bold_font
+		_quest_memo_window.title_size = _title_font_size()
+		add_child(_quest_memo_window)
+	_quest_memo_window.title_size = _title_font_size()
+	_bind_quest_memo_window()
+	_quest_memo_window.show_viewer()
+
+
+func _bind_quest_memo_window() -> void:
+	## 窓をアクティブなタブのクエストメモへ結び付ける。
+	var tab := _active_tab()
+	_quest_memo_window.set_meta("bound_tab", tab)
+	if tab == null:
+		_quest_memo_window.bind(null, "", "", "", _config,
+				Callable(self, "_on_quest_memo_notify"))
+		return
+	tab.refresh_quest_binding()
+	_quest_memo_window.bind(tab.quest_store(),
+			tab.quest_owner_name(), tab.quest_hostport(),
+			tab.quest_world(), _config,
+			Callable(self, "_on_quest_memo_notify"))
+
+
+func _on_tab_quest_memo_changed(tab: PhiCharacter) -> void:
+	## メモが増えた/変わったタブの窓が開いていれば更新する
+	## (編集中の欄はそのまま)。
+	if _quest_memo_window != null and _quest_memo_window.visible \
+			and _quest_memo_window.get_meta("bound_tab", null) == tab:
+		_quest_memo_window.set_context(tab.quest_hostport(),
+				tab.quest_world())
+		_quest_memo_window.refresh_external()
+
+
+func _on_quest_memo_notify(what: String) -> void:
+	## クエストメモ窓からの知らせ。メモの変化はタブ側の
+	## バッジ・目的表示へ、設定の変化は保存と全タブ反映へ。
+	if what == "settings":
+		_save_config()
+		_update_action_states()
+		for t in _tabs:
+			t.apply_quest_settings()
+	else:
+		var tab := _active_tab()
+		if tab != null:
+			tab.apply_quest_settings()
+
+
 func _mapset_names() -> Array[String]:
 	## チップフォルダにある <mapset>.bmp の名前の和集合。
 	var seen := {}
@@ -2552,6 +2635,21 @@ func _do_action(action_name: String) -> void:
 			_show_appraisal_window(PhiAppraisal.KIND_ITEM)
 		"analyze-list":
 			_show_appraisal_window(PhiAppraisal.KIND_MAGIC)
+		"quest-memo":
+			_show_quest_memo_window()
+		"quest-detect-toggle":
+			_config.quest_memo_detect = not _config.quest_memo_detect
+			_update_action_states()
+			_save_config()
+			_log_active("system", "クエストメモ候補の自動検出: "
+					+ ("ON" if _config.quest_memo_detect else "OFF"))
+		"quest-objective-toggle":
+			_config.quest_memo_objective = \
+					not _config.quest_memo_objective
+			for t in _tabs:
+				t.apply_quest_settings()
+			_update_action_states()
+			_save_config()
 		"unew-panel":
 			# Unew 方式のデータ取得パネル(第8段)。窓は使い回す。
 			if _unew_panel == null:
@@ -2595,6 +2693,7 @@ func _do_action(action_name: String) -> void:
 				t.apply_scroll_stop()
 				t.apply_automap()
 				t.apply_log_window_opacity()
+				t.apply_quest_settings()
 			_update_action_states()
 			if tab != null:
 				_apply_tab_bgm(tab)
@@ -2606,6 +2705,7 @@ func _do_action(action_name: String) -> void:
 				t.apply_scroll_stop()
 				t.apply_automap()
 				t.apply_log_window_opacity()
+				t.apply_quest_settings()
 			_update_action_states()
 			_log_active("system", "初期設定に戻しました(スキンと地図の大きさは次回起動から有効です)")
 		"clear-cache":
@@ -4684,6 +4784,11 @@ func _input(event: InputEvent) -> void:
 	# フォーカスに関わらず効く。
 	if alt and not shift and not ctrl and code == "KeyG":
 		tab.send_greeting()
+		get_viewport().set_input_as_handled()
+		return
+	# Alt+Q でクエストメモ (フォーカスに関わらず効く)。
+	if alt and not shift and not ctrl and not meta and code == "KeyQ":
+		_do_action("QuestMemo")
 		get_viewport().set_input_as_handled()
 		return
 	if shift and not ctrl and not alt and code == "F6":

@@ -111,6 +111,9 @@ const ACTIONS := {
 	"CharaViewer": {"caption": "キャラグラ確認", "hint": "キャラグラのシートと歩行アニメーションを見る", "kind": "chara-viewer"},
 	"DetectList": {"caption": "アイテム鑑定リスト", "hint": "鑑定したアイテムの結果を一覧する", "kind": "detect-list"},
 	"AnalyzeList": {"caption": "魔法鑑定リスト", "hint": "鑑定した魔法の結果を一覧する", "kind": "analyze-list"},
+	"QuestMemo": {"caption": "クエストメモ [Alt+Q]", "hint": "依頼や目的のメモを開く。候補の採用・却下、編集、完了・再開もここ [Alt+Q]", "kind": "quest-memo"},
+	"QuestMemoDetect": {"caption": "クエストメモ候補の自動検出", "hint": "依頼らしい受信行 (赤文字・アイテム出現・依頼辞書) を候補として集める", "kind": "quest-detect-toggle"},
+	"QuestMemoObjective": {"caption": "今の目的を表示", "hint": "クエストメモでピン留めした「今の目的」1行を地図の上に常時表示する", "kind": "quest-objective-toggle"},
 	# タブとログまわり(第4段)。「新しいタブ」「タブを閉じる」は
 	# タブの×・新規接続・キャラデータ読み込みで代替できるため、
 	# 2026-11-16 のユーザーの指示で仕様から削除した。
@@ -156,8 +159,8 @@ const MENUS := [
 	{"name": "操作", "items": ["NewPrivWindow", "Loud", "TalkAdd", "SayAllTabs", "-", "SetCG", "ActionSay", "FakeAction", "-", "SendMail", "ReadMail", "DelMail", "-", "ChatMode", "Address", "ServerVersion"]},
 	{"name": "行動", "items": ["Equip", "Unequip", "-", "Talk", "Read", "Write", "Erase", "Board", "-", "Get", "Put", "Use", "Sort", "FloorItem", "-", "Spells", "Pay", "Hit", "Check", "Level", "Skills", "-", "V6Bag", "V6Trade", "V6Quests"]},
 	{"name": "魔法", "items": ["WizardEye", "PartyEye", "EagleEye", "Identify", "Search", "WizardLock", "Unlock", "Detect", "Create", "Analyze", "Forget", "Call", "Return", "-", "WizardLight", "EagleEyeText", "List", "WizList", "WizEye", "Destroy", "ChargeSpell", "Appear", "Disappear", "-", "Cast", "Cast1", "Cast2", "Cast3", "Cast4", "Cast5", "Cast6", "Cast7"]},
-	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "PlaySoundUrl", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogSavePlaceLog", "LogSavePlaceChara", "LogDeleteFilter", "ImageWindow"]},
-	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
+	{"name": "表示", "items": ["M21x15", "M11x11", "M7x7", "MSolid", "MTurn", "MapSizeSetting", "DisplaySizeSetting", "MapAlignCenter", "MapAlignLeft", "MapAlignRight", "-", "UiStyleFloat", "LayoutToAllTabs", "-", "SSMap", "LogScrollStop", "SmoothScroll", "AutoMap", "AutoMapSize", "AutoMapList", "DispMagic", "LogImage", "PlayBGM", "PlaySE", "PlaySoundUrl", "MasterMagicAlways", "-", "LogAutoSave", "LogSave", "LogSaveDir", "LogSaveHtml", "LogSavePlaceLog", "LogSavePlaceChara", "LogDeleteFilter", "ImageWindow", "-", "QuestMemoDetect", "QuestMemoObjective"]},
+	{"name": "ツール", "items": ["UnewPanel", "SoundTest", "ChipViewer", "CharaViewer", "DetectList", "AnalyzeList", "QuestMemo", "ShortcutConfig", "OpenConfigFolder", "CheckUpdate", "VersionInfo"]},
 ]
 
 ## ツールバーに並べるアクション。"-" は区切り。
@@ -173,6 +176,7 @@ const TOOLBAR := ["Open", "Close", "-", "Equip", "Unequip", "Read", "Write", "Er
 ## 素のキーや Shift だけの組み合わせは絶対に登録しない。
 const ACCELERATORS := {
 	"ForceCloseAll": KEY_PAUSE | KEY_MASK_ALT,
+	"QuestMemo": KEY_Q | KEY_MASK_ALT,
 	"WizardEye": KEY_W | KEY_MASK_ALT, "PartyEye": KEY_P | KEY_MASK_ALT,
 	"EagleEye": KEY_E | KEY_MASK_ALT, "Identify": KEY_I | KEY_MASK_ALT,
 	"Search": KEY_S | KEY_MASK_ALT, "WizardLock": KEY_L | KEY_MASK_ALT,

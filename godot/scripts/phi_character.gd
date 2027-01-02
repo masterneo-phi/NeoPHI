@@ -48,6 +48,9 @@ signal register_completed(display_name: String)
 ## 鑑定リストに変化があった (第147段)。Main が開いている
 ## 鑑定リスト窓を更新するために使う。
 signal appraisal_changed
+## クエストメモに変化があった。Main が開いている
+## クエストメモ窓を更新するために使う。
+signal quest_memo_changed
 ## 登録ファイルの無い接続 (手入力の ID など) で、サーバから
 ## 名前が届いた (第134段)。Main が一覧への登録を行う。
 signal auto_register_ready
@@ -178,6 +181,9 @@ var _player_name := ""
 var _appr_item := PhiAppraisal.new(PhiAppraisal.KIND_ITEM)
 var _appr_magic := PhiAppraisal.new(PhiAppraisal.KIND_MAGIC)
 var _appr_bound_name := ""
+## クエストメモ (手帳 + 候補の自動検出)。保存単位は
+## キャラ × 世界で、キャラキーはフォルダ名優先。
+var _quest := PhiQuestMemo.new()
 ## ペット (PHIDM NEO v2.0)。自分のペットと、周囲のキャラの
 ## ペット (キャラ名 → ペット辞書)。サーバに実体は無く、
 ## 表示は MapView と StatusPanel が担う。
@@ -457,6 +463,29 @@ var _talk_drag_moved := false
 ## 保持したボタン位置 (地図の中の座標)。(-1,-1) は未設定で左下。
 var _talk_pos := Vector2(-1, -1)
 var _talk_d := 56
+## クエストメモの専用ボタン (Talk ボタンの隣に浮く丸みのある
+## ボタン) と、候補件数のバッジ。Talk をドラッグすると
+## 一緒に付いてくる。
+var _quest_button: Button = null
+var _quest_badge: Label = null
+var _quest_size := Vector2(150, 48)
+## 「今の目的」1行表示 (地図の上中央)。クリックで窓を開く。
+var _quest_objective_panel: PanelContainer = null
+var _quest_objective_label: Label = null
+## 候補認識時の確認ポップアップ (画面下、キャラに被らない
+## 位置)。キューで1件ずつ出し、自動消滅しても候補は残る。
+var _quest_popup_panel: PanelContainer = null
+var _quest_popup_body: Label = null
+var _quest_popup_id := ""
+var _quest_popup_queue: Array[String] = []
+var _quest_popup_elapsed := 0.0
+## 「後で」・自動消滅で見送った候補 (この接続の間は再び
+## ポップアップしない。バッジと窓には残る)。
+var _quest_dismissed: Dictionary = {}
+## ログイン直後バーストの検出停止期限 (msec)。
+var _quest_suppress_until_msec := 0
+const QUEST_POPUP_SECONDS := 12.0
+const QUEST_LOGIN_SUPPRESS_MSEC := 5000
 ## 入力欄の角丸の地(大声の黄地から戻す時に使う)。
 var _input_normal_box: StyleBox = null
 var _input_focus_box: StyleBox = null
@@ -720,6 +749,8 @@ func set_active(active: bool) -> void:
 		clear_held_moves()
 	if active:
 		set_unread(false)
+		refresh_quest_binding()
+		_quest_popup_show_next()
 		if map_view != null:
 			map_view.request_zoom_growth()
 			# タブを閉じた直後などは、レイアウトが落ち着くのが
@@ -784,6 +815,7 @@ func set_restored_name(p_name: String) -> void:
 	## 登録済みキャラクターで開いた時に、ログインするまでの
 	## タブの題名を表示名にする。
 	restored_name = p_name
+	refresh_quest_binding()
 	title_changed.emit(tab_title())
 
 
@@ -900,6 +932,442 @@ func flush_appraisal() -> void:
 		appraisal_changed.emit()
 
 
+
+# -- クエストメモ -----------------------------------------------------------
+
+func quest_store() -> PhiQuestMemo:
+	return _quest
+
+
+func quest_owner_name() -> String:
+	if not _player_name.is_empty():
+		return _player_name
+	return restored_name
+
+
+func quest_hostport() -> String:
+	return "%s:%d" % [host, port] if not host.is_empty() else ""
+
+
+func quest_world() -> String:
+	return _world
+
+
+func _quest_ctx() -> Dictionary:
+	## メモに刻む文脈 (世界・エリア・接続先)。
+	return {"world": _world, "area": _area,
+			"hostport": quest_hostport()}
+
+
+func refresh_quest_binding() -> void:
+	## キャラキーが変わっていたら保存先を結び直す。
+	## フォルダ名優先 (同名キャラを混ぜない)。
+	var key := PhiQuestMemo.chara_key_for(chara_folder,
+			_player_name, restored_name)
+	if key != _quest.chara_key():
+		_quest.bind(key)
+		quest_memo_changed.emit()
+	_refresh_quest_ui()
+
+
+func set_quest_patterns_text(text: String) -> void:
+	## QuestMemoRegexp.ini の中身 (Main が読んで渡す)。
+	_quest.set_request_patterns_text(text)
+
+
+func apply_quest_settings() -> void:
+	## 検出・ポップアップ・目的表示の設定反映 (Main から)。
+	if _config != null and not _config.quest_memo_popup:
+		_quest_popup_queue.clear()
+		if _quest_popup_panel != null:
+			_quest_popup_panel.visible = false
+		_quest_popup_id = ""
+	_refresh_quest_ui()
+
+
+func add_quest_memo_from_log(text: String) -> Dictionary:
+	## ログ右クリック「クエストメモに追加」の取り込み。
+	var clean := PhiLogCopy.strip_time(text).strip_edges()
+	if clean.is_empty():
+		log_message("error", "クエストメモに追加できる行がありません")
+		return {}
+	var entry := _quest.add_manual(clean, _quest_ctx())
+	if entry.is_empty():
+		log_message("error",
+				"クエストメモに追加できませんでした (上限に達している可能性があります)")
+		return {}
+	log_message("system", "クエストメモに追加しました: "
+			+ str(entry.get("title", "")))
+	quest_memo_changed.emit()
+	_refresh_quest_ui()
+	return entry
+
+
+func _feed_quest_memo(channel: String, plain: String, raw: String,
+		from_name: String) -> void:
+	## 受信行を候補検出へ流す。新しい候補ができたら、表示中
+	## のタブでは画面下ポップアップで聞き、裏タブでは
+	## バッジだけ増やす。
+	if _config == null:
+		return
+	var now := Time.get_ticks_msec()
+	if _flooding() and now < _quest_suppress_until_msec:
+		# ログイン直後の洪水が続く間は停止を伸ばす。
+		_quest_suppress_until_msec = now + 2000
+	var suppress := now < _quest_suppress_until_msec or _flooding()
+	var r := _quest.feed_line(channel, plain, raw, _quest_ctx(), {
+		"enabled": _config.quest_memo_detect,
+		PhiQuestMemo.DETECT_RED: _config.quest_memo_detect_red,
+		PhiQuestMemo.DETECT_ITEM: _config.quest_memo_detect_item,
+		PhiQuestMemo.DETECT_REQUEST:
+				_config.quest_memo_detect_request,
+		"suppress": suppress,
+		"own_name": _player_name,
+		"from_name": from_name,
+	})
+	var result := str(r.get("result", "none"))
+	if result == "new":
+		var entry: Dictionary = r.get("entry", {})
+		if _is_active and _config.quest_memo_popup:
+			_quest_popup_enqueue(str(entry.get("id", "")))
+		quest_memo_changed.emit()
+		_refresh_quest_ui()
+	elif result == "merged":
+		quest_memo_changed.emit()
+		_refresh_quest_ui()
+
+
+func quest_candidate_count() -> int:
+	return _quest.candidate_count(quest_hostport(), _world)
+
+
+func _build_quest_ui() -> void:
+	## Talk ボタンの隣の専用ボタン、候補バッジ、「今の目的」
+	## 1行、候補確認ポップアップを地図の上に浮かせる。
+	_quest_button = Button.new()
+	_quest_button.text = "クエストメモ"
+	_quest_button.focus_mode = Control.FOCUS_NONE
+	_quest_button.tooltip_text = "クエストメモを開く [Alt+Q]\n依頼や目的のメモ、候補の採用・却下ができます"
+	_quest_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_quest_button.pressed.connect(
+			func() -> void: action_requested.emit("QuestMemo"))
+	map_view.add_child(_quest_button)
+	_quest_badge = Label.new()
+	_quest_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quest_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_quest_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_quest_badge.visible = false
+	var badge_box := StyleBoxFlat.new()
+	badge_box.bg_color = Color(0.85, 0.18, 0.18, 0.97)
+	badge_box.set_corner_radius_all(13)
+	badge_box.set_border_width_all(1)
+	badge_box.border_color = Color.WHITE
+	_quest_badge.add_theme_stylebox_override("normal", badge_box)
+	_quest_badge.add_theme_color_override("font_color", Color.WHITE)
+	map_view.add_child(_quest_badge)
+	_quest_objective_panel = PanelContainer.new()
+	_quest_objective_panel.visible = false
+	_quest_objective_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_quest_objective_panel.mouse_default_cursor_shape = \
+			Control.CURSOR_POINTING_HAND
+	_quest_objective_panel.tooltip_text = \
+			"今の目的 (クエストメモでピン留めしたメモ)。クリックでクエストメモを開く"
+	var obj_box := StyleBoxFlat.new()
+	obj_box.bg_color = Color(0.08, 0.10, 0.16, 0.84)
+	obj_box.set_corner_radius_all(10)
+	obj_box.set_border_width_all(1)
+	obj_box.border_color = Color(0.83, 0.65, 0.25, 0.9)
+	obj_box.content_margin_left = 12
+	obj_box.content_margin_right = 12
+	obj_box.content_margin_top = 4
+	obj_box.content_margin_bottom = 4
+	_quest_objective_panel.add_theme_stylebox_override(
+			"panel", obj_box)
+	_quest_objective_label = Label.new()
+	_quest_objective_label.clip_text = true
+	_quest_objective_label.add_theme_color_override(
+			"font_color", Color(1.0, 0.96, 0.85))
+	_quest_objective_panel.add_child(_quest_objective_label)
+	_quest_objective_panel.gui_input.connect(
+			_on_quest_objective_gui_input)
+	map_view.add_child(_quest_objective_panel)
+	_build_quest_popup()
+	if not map_view.resized.is_connected(_place_quest_ui):
+		map_view.resized.connect(_place_quest_ui)
+	_style_quest_button(PhiFont.ui_size_for_zoom(map_view.zoom))
+	_refresh_quest_ui()
+
+
+func _build_quest_popup() -> void:
+	## 候補確認ポップアップ。画面下に置いてキャラ (地図中央)
+	## に被らないようにする。
+	_quest_popup_panel = PanelContainer.new()
+	_quest_popup_panel.visible = false
+	var box_style := StyleBoxFlat.new()
+	box_style.bg_color = Color(0.10, 0.13, 0.22, 0.97)
+	box_style.set_corner_radius_all(14)
+	box_style.set_border_width_all(2)
+	box_style.border_color = Color(0.83, 0.65, 0.25, 0.95)
+	box_style.content_margin_left = 14
+	box_style.content_margin_right = 14
+	box_style.content_margin_top = 10
+	box_style.content_margin_bottom = 10
+	_quest_popup_panel.add_theme_stylebox_override("panel", box_style)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_quest_popup_panel.add_child(vbox)
+	var title := Label.new()
+	title.text = "クエストメモに入れますか？"
+	title.add_theme_color_override("font_color",
+			Color(0.98, 0.89, 0.62))
+	title.set_meta("quest_popup_title", true)
+	vbox.add_child(title)
+	_quest_popup_body = Label.new()
+	_quest_popup_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_quest_popup_body.clip_text = true
+	_quest_popup_body.add_theme_color_override(
+			"font_color", Color.WHITE)
+	vbox.add_child(_quest_popup_body)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(row)
+	for spec in [["入れる", "adopt"], ["入れない", "reject"],
+			["後で", "later"]]:
+		var b := Button.new()
+		b.text = str(spec[0])
+		b.focus_mode = Control.FOCUS_NONE
+		UiStyle.apply_metal_button(b)
+		var act := str(spec[1])
+		b.pressed.connect(
+				func() -> void: _quest_popup_resolve(act))
+		row.add_child(b)
+	map_view.add_child(_quest_popup_panel)
+
+
+func _on_quest_objective_gui_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed \
+			and mb.button_index == MOUSE_BUTTON_LEFT:
+		action_requested.emit("QuestMemo")
+
+
+func _style_quest_button(size: int) -> void:
+	## Talk ボタンと同じ流儀で、大きさと見た目を UI 文字
+	## サイズに合わせる。色は Talk (青) と分けて目立たせる。
+	if _quest_button == null:
+		return
+	var h := clampi(int(round(float(_talk_d) * 0.72)), 44, 96)
+	var w := clampi(int(round(float(_talk_d) * 1.9)), 132, 240)
+	_quest_size = Vector2(w, h)
+	_quest_button.custom_minimum_size = _quest_size
+	_quest_button.size = _quest_size
+	_quest_button.add_theme_font_size_override("font_size", size)
+	_quest_button.add_theme_color_override("font_color", Color.WHITE)
+	_quest_button.add_theme_color_override(
+			"font_hover_color", Color.WHITE)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.07, 0.42, 0.34, 0.94)
+	normal.set_corner_radius_all(h / 2)
+	normal.set_border_width_all(2)
+	normal.border_color = Color(0.83, 0.65, 0.25, 0.95)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.10, 0.54, 0.43, 0.97)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.05, 0.32, 0.26, 0.97)
+	_quest_button.add_theme_stylebox_override("normal", normal)
+	_quest_button.add_theme_stylebox_override("hover", hover)
+	_quest_button.add_theme_stylebox_override("pressed", pressed)
+	_quest_button.add_theme_stylebox_override(
+			"focus", StyleBoxEmpty.new())
+	if _quest_badge != null:
+		_quest_badge.add_theme_font_size_override(
+				"font_size", maxi(13, size - 2))
+	if _quest_objective_label != null:
+		_quest_objective_label.add_theme_font_size_override(
+				"font_size", size)
+	if _quest_popup_panel != null:
+		for node in _quest_popup_panel.find_children(
+				"*", "Label", true, false):
+			var label := node as Label
+			label.add_theme_font_size_override("font_size",
+					size + 2 if label.has_meta(
+							"quest_popup_title") else size)
+		for node in _quest_popup_panel.find_children(
+				"*", "Button", true, false):
+			(node as Button).add_theme_font_size_override(
+					"font_size", size)
+	_place_quest_ui()
+
+
+func _place_quest_ui() -> void:
+	## ボタンは Talk の右隣、バッジはその右上、目的は地図の
+	## 上中央、ポップアップは画面下中央 (キャラに被らない)。
+	if map_view == null or _quest_button == null:
+		return
+	var map_size := map_view.size
+	_quest_button.size = _quest_size
+	var pos := Vector2(10.0 + float(_talk_d) + 10.0,
+			map_size.y - _quest_size.y - 10.0)
+	if _talk_button != null:
+		pos = Vector2(_talk_button.position.x + float(_talk_d) + 10.0,
+				_talk_button.position.y
+				+ (float(_talk_d) - _quest_size.y) / 2.0)
+	pos.x = clampf(pos.x, 0.0,
+			maxf(0.0, map_size.x - _quest_size.x))
+	pos.y = clampf(pos.y, 0.0,
+			maxf(0.0, map_size.y - _quest_size.y))
+	_quest_button.position = pos
+	if _quest_badge != null and _quest_badge.visible:
+		var bw := maxf(26.0, _quest_badge.get_combined_minimum_size().x
+				+ 10.0)
+		_quest_badge.size = Vector2(bw, 26)
+		_quest_badge.position = Vector2(
+				pos.x + _quest_size.x - bw + 8.0, pos.y - 10.0)
+	if _quest_objective_panel != null \
+			and _quest_objective_panel.visible:
+		var ow := minf(map_size.x * 0.62, 580.0)
+		_quest_objective_panel.size = Vector2(ow,
+				_quest_objective_panel
+						.get_combined_minimum_size().y)
+		_quest_objective_panel.position = Vector2(
+				(map_size.x - ow) / 2.0, 8.0)
+	if _quest_popup_panel != null and _quest_popup_panel.visible:
+		var pw := minf(540.0, maxf(240.0, map_size.x - 24.0))
+		_quest_popup_panel.custom_minimum_size = Vector2(pw, 0)
+		var ph := _quest_popup_panel.get_combined_minimum_size().y
+		_quest_popup_panel.size = Vector2(pw, ph)
+		var px := (map_size.x - pw) / 2.0
+		var py := map_size.y - ph - 12.0
+		# Talk / クエストボタンと重なる狭い画面では右へ寄せる。
+		var popup_rect := Rect2(px, py, pw, ph)
+		var button_rect := Rect2(pos, _quest_size)
+		if popup_rect.intersects(button_rect):
+			var shifted := pos.x + _quest_size.x + 12.0
+			if shifted + pw <= map_size.x - 8.0:
+				px = shifted
+		_quest_popup_panel.position = Vector2(px, maxf(8.0, py))
+
+
+func _refresh_quest_ui() -> void:
+	## バッジと「今の目的」を今のキャラ・世界に合わせる。
+	if _quest_badge != null:
+		var n := quest_candidate_count()
+		_quest_badge.text = str(n) if n <= 99 else "99+"
+		_quest_badge.visible = n > 0
+	if _quest_objective_panel != null:
+		var pinned := _quest.pinned_entry(quest_hostport(), _world)
+		var show := _config != null and _config.quest_memo_objective \
+				and not pinned.is_empty()
+		_quest_objective_panel.visible = show
+		if show:
+			_quest_objective_label.text = "目的: " \
+					+ str(pinned.get("title", ""))
+	# 窓側で採用・却下された候補のポップアップは進める。
+	if _quest_popup_panel != null and _quest_popup_panel.visible \
+			and not _quest_popup_id.is_empty():
+		var e := _quest.get_entry(_quest_popup_id)
+		if e.is_empty() or str(e.get("status", "")) \
+				!= PhiQuestMemo.STATUS_CANDIDATE:
+			_quest_popup_panel.visible = false
+			_quest_popup_id = ""
+			_quest_popup_show_next()
+	_place_quest_ui()
+
+
+func _quest_popup_enqueue(id: String) -> void:
+	if id.is_empty() or id == _quest_popup_id \
+			or _quest_popup_queue.has(id) \
+			or _quest_dismissed.has(id):
+		return
+	_quest_popup_queue.append(id)
+	_quest_popup_show_next()
+
+
+func _quest_popup_show_next() -> void:
+	## キューから1件だけ出す。表示中でないタブでは出さない
+	## (切り替えた時に出す)。
+	if _quest_popup_panel == null or _quest_popup_panel.visible \
+			or not _is_active:
+		return
+	if _config != null and not _config.quest_memo_popup:
+		return
+	while not _quest_popup_queue.is_empty():
+		var id: String = _quest_popup_queue.pop_front()
+		if _quest_dismissed.has(id):
+			continue
+		var e := _quest.get_entry(id)
+		if e.is_empty() or str(e.get("status", "")) \
+				!= PhiQuestMemo.STATUS_CANDIDATE:
+			continue
+		_quest_popup_id = id
+		_quest_popup_elapsed = 0.0
+		var kind_label := PhiQuestMemo.detect_label(
+				str(e.get("detect_kind", "")))
+		var body := str(e.get("body", ""))
+		if body.length() > 220:
+			body = body.left(220) + "…"
+		_quest_popup_body.text = ("[" + kind_label + "] " \
+				if not kind_label.is_empty() else "") + body
+		_quest_popup_panel.visible = true
+		_place_quest_ui()
+		return
+
+
+func _quest_popup_resolve(action: String) -> void:
+	## 入れる = 採用、入れない = 却下 (記憶する)、
+	## 後で = 見送り (候補は残り、バッジと窓で捌ける)。
+	var id := _quest_popup_id
+	if _quest_popup_panel != null:
+		_quest_popup_panel.visible = false
+	_quest_popup_id = ""
+	_quest_popup_elapsed = 0.0
+	if not id.is_empty():
+		var e := _quest.get_entry(id)
+		match action:
+			"adopt":
+				if _quest.adopt(id):
+					log_message("system",
+							"クエストメモに入れました: "
+							+ str(e.get("title", "")))
+			"reject":
+				_quest.reject(id)
+			_:
+				_quest_dismissed[id] = true
+		quest_memo_changed.emit()
+	_refresh_quest_ui()
+	_quest_popup_show_next()
+
+
+func _quest_popup_tick(delta: float) -> void:
+	## 自動消滅。候補自体は残る (「後で」と同じ扱い)。
+	if _quest_popup_panel == null or not _quest_popup_panel.visible \
+			or not _is_active:
+		return
+	_quest_popup_elapsed += delta
+	if _quest_popup_elapsed >= QUEST_POPUP_SECONDS:
+		_quest_popup_resolve("later")
+
+
+func quest_popup_visible() -> bool:
+	return _quest_popup_panel != null and _quest_popup_panel.visible
+
+
+func quest_popup_queue_size() -> int:
+	return _quest_popup_queue.size()
+
+
+func quest_badge_count() -> int:
+	return quest_candidate_count()
+
+
+func quest_objective_text() -> String:
+	if _quest_objective_panel == null \
+			or not _quest_objective_panel.visible:
+		return ""
+	return _quest_objective_label.text
+
+
 func image_refs() -> Array[Dictionary]:
 	return _image_refs.duplicate()
 
@@ -982,6 +1450,7 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	_quest_popup_tick(_delta)
 	# 前のフレームで追加した行のレイアウトが落ち着いている
 	# ここで最下部へ合わせる (追加の直後に合わせると、バー
 	# の最大値が古いまま半端な位置で止まるため。第63段)。
@@ -1229,6 +1698,7 @@ func _build_ui() -> void:
 	map_view.set_compass_texture(_assets.skin_image("Direction"))
 	_build_list_overlay()
 	_build_talk_button()
+	_build_quest_ui()
 	_build_toolbar_overlay()
 	_build_float_panels()
 	_build_v6_panels()
@@ -1367,6 +1837,7 @@ func _place_talk_button() -> void:
 		pos = Vector2(10, map_view.size.y - float(_talk_d) - 10.0)
 	var lim := Vector2(maxf(0.0, map_view.size.x - float(_talk_d)), maxf(0.0, map_view.size.y - float(_talk_d)))
 	_talk_button.position = Vector2(clampf(pos.x, 0.0, lim.x), clampf(pos.y, 0.0, lim.y))
+	_place_quest_ui()
 
 
 func _move_talk_button(target_global: Vector2) -> void:
@@ -1461,6 +1932,7 @@ func _style_talk_button(size: int) -> void:
 	_talk_button.add_theme_stylebox_override("pressed", pressed)
 	_talk_button.add_theme_stylebox_override("disabled", disabled)
 	_talk_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_style_quest_button(size)
 
 
 func _build_list_overlay() -> void:
@@ -3369,6 +3841,9 @@ func _on_transfer_completed() -> void:
 	# 到着先で歩き続けないよう保持記録を仕切る。
 	clear_held_moves()
 	_reset_map_state()
+	_quest_suppress_until_msec = Time.get_ticks_msec() \
+			+ QUEST_LOGIN_SUPPRESS_MSEC
+	_refresh_quest_ui()
 	# 地図の大きさも新しい世界で交渉し直す。到着バーストは
 	# まず 7x7 (57) で頼んでおり、接続は開いたまま差し替わる
 	# ので「開いた」検出が立たず、昇格試行は再武装されない。
@@ -3396,6 +3871,9 @@ func connect_to(p_host: String, p_port: int, p_char_id: String, p_connect_host: 
 	_close_handled = false
 	_cut_by_other = false
 	_clear_pet_job()
+	_quest_suppress_until_msec = Time.get_ticks_msec() \
+			+ QUEST_LOGIN_SUPPRESS_MSEC
+	_quest_dismissed.clear()
 	# 前の世界の地図状態は接続ごとに全部落とす (残像防止)。
 	# 従来形式の対応表 (_mapset/_defines) も v6 の状態も同様。
 	_reset_map_state()
@@ -3683,6 +4161,11 @@ func _on_event(event: Dictionary) -> void:
 			# (軽い照合だけなので受信の滞りの原因にならない)。
 			if channel == "log":
 				_feed_appraisal(plain)
+			# クエストメモ候補の自動検出。自分の発言・priv・
+			# system はコア側で落とす。洪水時とログイン直後
+			# バーストでは止める。
+			_feed_quest_memo(channel, plain, raw,
+					str(event.get("from", "")))
 			# サーバからの「ほかのクライアントが接続した」という
 			# 知らせ。切断時のログで理由が分かるよう覚えておく。
 			if plain.contains("accessed by other"):
@@ -3763,6 +4246,8 @@ func _on_event(event: Dictionary) -> void:
 				# フレームが来ないまま古いシートで残るのを防ぐ。
 				map_view.refresh_mapsets(_mapset, _defines)
 			_update_side_info()
+			_refresh_quest_ui()
+			quest_memo_changed.emit()
 		"cond":
 			if status_panel != null:
 				status_panel.set_conditions_all(event)
@@ -5753,6 +6238,7 @@ func _accept_player_name(new_name: String) -> void:
 	map_view.player_name = _player_name
 	# 鑑定リストの保存先はキャラ名で決まる (第147段)。
 	_bind_appraisal()
+	refresh_quest_binding()
 	# ペット・職業は自分の名前で引き直す (申告フレームが
 	# 名前より先に届いた場合の取り直し)。
 	_sync_pet_views()
@@ -7045,6 +7531,8 @@ func _show_copy_popup() -> void:
 		_copy_popup.add_separator()
 		_copy_popup.add_item("発言欄にコピー", 5)
 		_copy_popup.add_item("発言する", 6)
+		_copy_popup.add_separator()
+		_copy_popup.add_item("クエストメモに追加", 7)
 		_copy_popup.id_pressed.connect(_on_copy_popup_pressed)
 		add_child(_copy_popup)
 		var chrome_size := _menu_font_size()
@@ -7056,6 +7544,15 @@ func _show_copy_popup() -> void:
 
 func _on_copy_popup_pressed(id: int) -> void:
 	var selected := log_view.get_selected_text()
+	if id == 7:
+		# 選択範囲をクエストメモへ取り込む。選択が無ければ
+		# ログの最後の行を取り込む。
+		var memo_text := selected
+		if memo_text.strip_edges().is_empty() \
+				and not _log_lines.is_empty():
+			memo_text = str(_log_lines[-1].get("display", ""))
+		add_quest_memo_from_log(memo_text)
+		return
 	var text := selected if not selected.is_empty() else log_view.get_parsed_text()
 	if id == 5:
 		# 発言欄にコピー (Philly LogToInput)。
